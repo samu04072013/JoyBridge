@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "JoyBridge",
-    platforms: [.iOS(.v15)],
+    platforms: [.iOS(.v16)],
     products: [.library(name: "JoyBridge", targets: ["JoyBridge"])],
     dependencies: [.package(path: "Core")],
     targets: [
