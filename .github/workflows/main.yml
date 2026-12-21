@@ -34,12 +34,12 @@ jobs:
         run: swift test
 
       - name: Build iOS app
-        run: xtool dev build
+        run: xtool dev build --ipa
 
       - name: Upload app bundle
         uses: actions/upload-artifact@v4
         with:
           name: JoyBridge-iOS
-          path: xtool/*.app
+          path: xtool/*.ipa
           if-no-files-found: error
           retention-days: 14
