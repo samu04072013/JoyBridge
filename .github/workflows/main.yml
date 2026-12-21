@@ -1,0 +1,45 @@
+
+name: Build JoyBridge
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          xcode-select -p
+          xcrun --sdk iphoneos --show-sdk-path
+          swift --version
+
+      - name: Install xtool
+        run: |
+          brew install xtool-org/tap/xtool
+          xtool --help
+
+      - name: Test protocol core
+        working-directory: Core
+        run: swift test
+
+      - name: Build iOS app
+        run: xtool dev build
+
+      - name: Upload app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: JoyBridge-iOS
+          path: xtool/*.app
+          if-no-files-found: error
+          retention-days: 14
