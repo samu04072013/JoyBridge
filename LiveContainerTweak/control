@@ -1,0 +1,8 @@
+Package: com.joybridge.livecontainer
+Name: JoyBridge Controller Bridge
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: Experimental Joy-Con 2 BLE transport tweak for LiveContainer guest apps.
+Maintainer: JoyBridge
+Author: JoyBridge
+Section: Tweaks
