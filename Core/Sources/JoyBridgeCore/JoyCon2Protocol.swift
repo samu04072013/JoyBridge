@@ -18,6 +18,8 @@ public enum JoyCon2Protocol {
     public static let nintendoCompanyID: UInt16 = 0x0553
     public static let advertisementPrefix: [UInt8] = [0x01, 0x00, 0x03, 0x7E]
 
+    public static let playerLEDPatterns: [Int: UInt8] = [1: 0x01, 2: 0x03, 3: 0x07, 4: 0x0F, 5: 0x09, 6: 0x05, 7: 0x0D, 8: 0x06]
+
     public static func isNintendoSwitch2Advertisement(companyID: UInt16?, manufacturerData: Data?) -> Bool {
         guard let manufacturerData else { return false }
         let hasNintendoPrefix = manufacturerData.range(of: Data(advertisementPrefix)) != nil
@@ -31,6 +33,11 @@ public enum JoyCon2Protocol {
 public enum JoyCon2Command {
     public static func make(commandID: UInt8, subcommandID: UInt8, data: Data = Data()) -> Data {
         Data([commandID, 0x91, 0x01, subcommandID, 0x00, UInt8(data.count), 0x00, 0x00]) + data
+    }
+
+    public static func playerLEDData(playerNumber: Int) -> Data {
+        let number = min(max(playerNumber, 1), 8)
+        return Data([JoyCon2Protocol.playerLEDPatterns[number] ?? 0x01, 0x00, 0x00, 0x00])
     }
 
     public static func memoryReadPayload(length: UInt8, address: UInt32) -> Data {

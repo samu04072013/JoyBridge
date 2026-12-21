@@ -43,6 +43,15 @@ final class JoyCon2ProtocolTests: XCTestCase {
                                                                address: 0x13000), 0x2067)
     }
 
+    func testPlayerLEDPatternsMatchDemo() {
+        let expected: [Int: [UInt8]] = [1: [0x01, 0, 0, 0], 2: [0x03, 0, 0, 0], 3: [0x07, 0, 0, 0], 4: [0x0F, 0, 0, 0], 5: [0x09, 0, 0, 0], 6: [0x05, 0, 0, 0], 7: [0x0D, 0, 0, 0], 8: [0x06, 0, 0, 0]]
+        for (player, bytes) in expected {
+            XCTAssertEqual(Array(JoyCon2Command.playerLEDData(playerNumber: player)), bytes)
+        }
+        XCTAssertEqual(JoyCon2Command.playerLEDData(playerNumber: 0), Data([0x01, 0, 0, 0]))
+        XCTAssertEqual(JoyCon2Command.playerLEDData(playerNumber: 9), Data([0x06, 0, 0, 0]))
+    }
+
     func testRejectsShortReport() {
         XCTAssertThrowsError(try JoyCon2InputReport(data: Data([0, 1, 2])))
     }

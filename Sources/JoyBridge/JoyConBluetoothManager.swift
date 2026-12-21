@@ -20,6 +20,7 @@ final class JoyConBluetoothManager: NSObject, ObservableObject {
     @Published private(set) var latestReports: [UUID: JoyCon2InputReport] = [:]
     @Published private(set) var connectedSides: [UUID: JoyCon2Side] = [:]
     @Published private(set) var log: [String] = []
+    @Published private(set) var selectedPlayerNumber = 1
 
     var mergedButtonsRaw: UInt32 {
         latestReports.reduce(0) { partial, item in partial | item.value.buttonsRaw }
@@ -77,6 +78,27 @@ final class JoyConBluetoothManager: NSObject, ObservableObject {
         appendLog("Connecting to \(device.name) as \(side.rawValue)")
     }
 
+    func setPlayerNumber(_ number: Int) {
+        let safeNumber = min(max(number, 1), 8)
+        selectedPlayerNumber = safeNumber
+        for id in connected.keys {
+            guard let peripheral = peripherals[id], characteristics[id]?[commandUUID] != nil else { continue }
+            Task { @MainActor in
+                do {
+                    try await self.applyPlayerNumber(safeNumber, to: peripheral)
+                    self.appendLog("Set player indicator to player \(safeNumber)")
+                } catch {
+                    self.appendLog("Player LED update failed: \(error)")
+                }
+            }
+        }
+    }
+
+    private func applyPlayerNumber(_ number: Int, to peripheral: CBPeripheral) async throws {
+        let data = JoyCon2Command.playerLEDData(playerNumber: number)
+        _ = try await sendCommand(0x09, subcommand: 0x07, data: data, to: peripheral)
+    }
+
     func disconnect(_ id: UUID) {
         guard let peripheral = peripherals[id] else { return }
         central.cancelPeripheralConnection(peripheral)
@@ -122,6 +144,8 @@ final class JoyConBluetoothManager: NSObject, ObservableObject {
             let side: JoyCon2Side = productID == 0x2067 ? .left : (productID == 0x2066 ? .right : .unknown)
             if side != .unknown { connectedSides[peripheral.identifier] = side }
             appendLog("Controller info read; USB PID 0x\(String(productID, radix: 16)) (\(side.rawValue))")
+            try await applyPlayerNumber(selectedPlayerNumber, to: peripheral)
+            appendLog("Player \(selectedPlayerNumber) indicator set")
             if let input = characteristics[peripheral.identifier]?[inputUUID] {
                 peripheral.setNotifyValue(true, for: input)
             } else {
