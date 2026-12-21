@@ -1,0 +1,31 @@
+name: Build LiveContainer JoyBridge tweak
+
+on:
+  push:
+    branches: [livecontainer-tweak]
+    paths:
+      - "LiveContainerTweak/**"
+      - ".github/workflows/build-livecontainer-tweak.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Theos
+        uses: beerpiss/theos-action@v1
+      - name: Build tweak package
+        working-directory: LiveContainerTweak
+        run: |
+          make package FINALPACKAGE=1
+          find .theos packages -maxdepth 5 -type f -print
+          mkdir -p output
+          cp packages/*.deb output/
+          find .theos -type f -name 'JoyBridge.dylib' -exec cp {} output/ \;
+          test -s output/JoyBridge.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JoyBridge-LiveContainer-Tweak
+          path: LiveContainerTweak/output/*
+          if-no-files-found: error
