@@ -386,7 +386,11 @@ static void JBInstallGameControllerListHook(void) {
             if (candidate != p && self.playerAssignments[candidate.identifier]) { self.connectedPeripheral = candidate; break; }
         }
     }
-    if (self.latestInputReports.count == 0) [self removeVirtualController];
+    BOOL anotherInputSource = NO;
+    for (NSUUID *identifier in self.inputCharacteristics) {
+        if (![identifier isEqual:p.identifier] && self.playerAssignments[identifier]) { anotherInputSource = YES; break; }
+    }
+    if (!anotherInputSource) [self removeVirtualController];
     [self.inputCharacteristics removeObjectForKey:p.identifier];
     [self.commandCharacteristics removeObjectForKey:p.identifier];
     [self.responseCharacteristics removeObjectForKey:p.identifier];
