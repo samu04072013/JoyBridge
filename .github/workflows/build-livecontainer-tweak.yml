@@ -10,16 +10,11 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Theos and iPhoneOS SDK
-        uses: Randomblock1/theos-action@v1
-        with:
-          theos-dir: theos
-          theos-src: https://github.com/theos/theos
-          theos-sdks: https://github.com/theos/sdks
-          theos-sdks-branch: master
+      - name: Set up Theos
+        uses: beerpiss/theos-action@v1
       - name: Build tweak package
         working-directory: LiveContainerTweak
         run: |
