@@ -8,6 +8,6 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME := JoyBridge
 JoyBridge_FILES := JoyBridgeTweak.m
 JoyBridge_CFLAGS := -fobjc-arc -Wno-deprecated-declarations
-JoyBridge_FRAMEWORKS := Foundation CoreBluetooth GameController
+JoyBridge_FRAMEWORKS := Foundation UIKit CoreBluetooth GameController
 JoyBridge_LIBRARIES := objc
 include $(THEOS_MAKE_PATH)/tweak.mk
