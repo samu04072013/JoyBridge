@@ -32,8 +32,8 @@ jobs:
         run: |
           set -euo pipefail
           export THEOS="$GITHUB_WORKSPACE/theos"
-          mkdir -p "$THEOS/toolchain" "$THEOS/sdks"
           git clone --recursive https://github.com/theos/theos "$THEOS"
+          mkdir -p "$THEOS/toolchain" "$THEOS/sdks"
 
           # Linux-compatible Clang/Swift toolchain used by Theos.
           wget -q https://github.com/kabiroberai/swift-toolchain-linux/releases/download/v2.3.0/swift-5.8-ubuntu22.04.tar.xz -O /tmp/swift-toolchain.tar.xz
