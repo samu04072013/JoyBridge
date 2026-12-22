@@ -6,6 +6,26 @@
 
 @class JBGuestController;
 
+static GCController *JBInjectedController;
+static NSArray *(*JBOriginalControllerList)(id, SEL);
+
+static NSArray *JBControllerListWithJoyBridge(id self, SEL command) {
+    NSArray *controllers = JBOriginalControllerList ? JBOriginalControllerList(self, command) : @[];
+    GCController *injected = JBInjectedController;
+    if (!injected || [controllers containsObject:injected]) return controllers;
+    return [controllers arrayByAddingObject:injected];
+}
+
+static void JBInstallGameControllerListHook(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        Method method = class_getClassMethod(GCController.class, @selector(controllers));
+        if (!method) return;
+        JBOriginalControllerList = (NSArray *(*)(id, SEL))method_getImplementation(method);
+        method_setImplementation(method, (IMP)JBControllerListWithJoyBridge);
+    });
+}
+
 @interface JBPairingViewController : UIViewController
 @property(nonatomic,weak) JBGuestController *bridge;
 @property(nonatomic,strong) UILabel *statusLabel;
@@ -21,6 +41,8 @@
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, CBCharacteristic *> *responseCharacteristics;
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSNumber *> *playerAssignments;
 @property(nonatomic,strong) NSMutableSet<NSUUID *> *pendingLEDCommands;
+@property(nonatomic,strong) GCController *virtualController;
+@property(nonatomic,strong) GCExtendedGamepad *virtualGamepad;
 @property(nonatomic,strong) os_log_t logger;
 @property(nonatomic,strong) UIWindow *pairingWindow;
 @property(nonatomic,weak) UIWindow *previousKeyWindow;
@@ -31,6 +53,9 @@
 - (void)connectPeripheral:(CBPeripheral *)peripheral;
 - (void)startGame;
 - (void)refreshPairingUI;
+- (void)installVirtualController;
+- (void)updateVirtualControllerFromReport:(NSData *)data;
+- (void)removeVirtualController;
 @end
 
 @implementation JBPairingViewController
@@ -134,6 +159,7 @@
         _responseCharacteristics = [NSMutableDictionary dictionary];
         _playerAssignments = [NSMutableDictionary dictionary];
         _pendingLEDCommands = [NSMutableSet set];
+        [self installVirtualController];
         _logger = os_log_create("com.joybridge.livecontainer", "GuestTweak");
         _connectionStatus = @"Bluetooth: starting…";
         os_log_with_type(_logger, OS_LOG_TYPE_DEFAULT, "JoyBridge tweak loaded in guest: %{public}@", NSBundle.mainBundle.bundleIdentifier);
@@ -144,6 +170,68 @@
     }
     return self;
 }
+- (void)installVirtualController {
+    if (self.virtualController) return;
+    JBInstallGameControllerListHook();
+    if (@available(iOS 13.0, *)) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        GCController *snapshot = [GCController controllerWithExtendedGamepad];
+#pragma clang diagnostic pop
+        if (!snapshot || !snapshot.extendedGamepad) {
+            os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "Could not create extended-gamepad snapshot");
+            return;
+        }
+        snapshot.playerIndex = GCControllerPlayerIndex1;
+        self.virtualController = snapshot;
+        self.virtualGamepad = snapshot.extendedGamepad;
+        JBInjectedController = snapshot;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName:GCControllerDidConnectNotification object:snapshot];
+        });
+        os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Installed synthetic extended-gamepad snapshot in GCController.controllers");
+    }
+}
+
+- (void)updateVirtualControllerFromReport:(NSData *)data {
+    if (!self.virtualGamepad || data.length < 16) return;
+    const uint8_t *b = data.bytes;
+    uint32_t buttons = (uint32_t)b[4] | ((uint32_t)b[5] << 8) |
+                       ((uint32_t)b[6] << 16) | ((uint32_t)b[7] << 24);
+    GCExtendedGamepad *pad = self.virtualGamepad;
+    // Provisional bit assignments; validate against captured Joy-Con 2 reports.
+    [pad.buttonA setValue:(buttons & (1u << 0)) ? 1.0f : 0.0f];
+    [pad.buttonB setValue:(buttons & (1u << 1)) ? 1.0f : 0.0f];
+    [pad.buttonX setValue:(buttons & (1u << 2)) ? 1.0f : 0.0f];
+    [pad.buttonY setValue:(buttons & (1u << 3)) ? 1.0f : 0.0f];
+    [pad.leftShoulder setValue:(buttons & (1u << 4)) ? 1.0f : 0.0f];
+    [pad.rightShoulder setValue:(buttons & (1u << 5)) ? 1.0f : 0.0f];
+    [pad.leftTrigger setValue:(buttons & (1u << 6)) ? 1.0f : 0.0f];
+    [pad.rightTrigger setValue:(buttons & (1u << 7)) ? 1.0f : 0.0f];
+    [pad.leftThumbstickButton setValue:(buttons & (1u << 12)) ? 1.0f : 0.0f];
+    [pad.rightThumbstickButton setValue:(buttons & (1u << 13)) ? 1.0f : 0.0f];
+    float lx = ((float)((uint16_t)b[10] | ((uint16_t)(b[11] & 0x0F) << 8)) / 4095.0f) * 2.0f - 1.0f;
+    float ly = ((float)((uint16_t)(b[11] >> 4) | ((uint16_t)b[12] << 4)) / 4095.0f) * 2.0f - 1.0f;
+    float rx = ((float)((uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8)) / 4095.0f) * 2.0f - 1.0f;
+    float ry = ((float)((uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4)) / 4095.0f) * 2.0f - 1.0f;
+    [pad.leftThumbstick setValueForXAxis:lx yAxis:ly];
+    [pad.rightThumbstick setValueForXAxis:rx yAxis:ry];
+    float dx = ((buttons & (1u << 10)) ? -1.0f : 0.0f) + ((buttons & (1u << 11)) ? 1.0f : 0.0f);
+    float dy = ((buttons & (1u << 8)) ? 1.0f : 0.0f) - ((buttons & (1u << 9)) ? 1.0f : 0.0f);
+    [pad.dpad setValueForXAxis:dx yAxis:dy];
+}
+
+- (void)removeVirtualController {
+    GCController *snapshot = self.virtualController;
+    if (!snapshot) return;
+    if (JBInjectedController == snapshot) JBInjectedController = nil;
+    self.virtualController = nil;
+    self.virtualGamepad = nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:GCControllerDidDisconnectNotification object:snapshot];
+    });
+}
+
 - (void)installPairingGate {
     if (self.pairingWindow) return;
     UIWindowScene *scene = nil;
@@ -261,6 +349,7 @@
     os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "BLE connect failed: %{public}@", error.localizedDescription);
 }
 - (void)centralManager:(CBCentralManager *)central didDisconnectPeripheral:(CBPeripheral *)p error:(NSError *)error {
+    [self removeVirtualController];
     if (self.connectedPeripheral == p) self.connectedPeripheral = nil;
     [self.inputCharacteristics removeObjectForKey:p.identifier];
     [self.commandCharacteristics removeObjectForKey:p.identifier];
@@ -332,6 +421,7 @@
 - (void)peripheral:(CBPeripheral *)p didUpdateValueForCharacteristic:(CBCharacteristic *)c error:(NSError *)error {
     if (error) { os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "Notify error: %{public}@", error.localizedDescription); return; }
     NSData *d = c.value ?: [NSData data];
+    if ([c.UUID.UUIDString.uppercaseString isEqualToString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD2"]) [self updateVirtualControllerFromReport:d];
     NSString *uuid = c.UUID.UUIDString.uppercaseString;
     if ([uuid isEqualToString:@"C765A961-D9D8-4D36-A20A-5315B111836A"] && [self.pendingLEDCommands containsObject:p.identifier]) {
         [self.pendingLEDCommands removeObject:p.identifier];
