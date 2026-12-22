@@ -380,7 +380,12 @@ static void JBInstallGameControllerListHook(void) {
 - (void)centralManager:(CBCentralManager *)central didDisconnectPeripheral:(CBPeripheral *)p error:(NSError *)error {
     [self.latestInputReports removeObjectForKey:p.identifier];
     [self.controllerRoles removeObjectForKey:p.identifier];
-    if (self.connectedPeripheral == p) self.connectedPeripheral = self.playerAssignments.count > 1 ? self.peripherals.allValues.firstObject : nil;
+    if (self.connectedPeripheral == p) {
+        self.connectedPeripheral = nil;
+        for (CBPeripheral *candidate in self.peripherals.allValues) {
+            if (candidate != p && self.playerAssignments[candidate.identifier]) { self.connectedPeripheral = candidate; break; }
+        }
+    }
     if (self.latestInputReports.count == 0) [self removeVirtualController];
     [self.inputCharacteristics removeObjectForKey:p.identifier];
     [self.commandCharacteristics removeObjectForKey:p.identifier];
