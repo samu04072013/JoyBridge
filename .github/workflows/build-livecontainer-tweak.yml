@@ -10,11 +10,16 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Theos
-        uses: beerpiss/theos-action@v1
+      - name: Set up Theos and iPhoneOS SDK
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-dir: theos
+          theos-src: https://github.com/theos/theos
+          theos-sdks: https://github.com/theos/sdks
+          theos-sdks-branch: master
       - name: Build tweak package
         working-directory: LiveContainerTweak
         run: |
@@ -22,7 +27,7 @@ jobs:
           find .theos packages -maxdepth 5 -type f -print
           mkdir -p output
           cp packages/*.deb output/
-          find .theos -type f -name 'JoyBridge.dylib' -exec cp {} output/ \;
+          find .theos -type f -name 'JoyBridge.dylib' -exec cp {} output/ \\;
           test -s output/JoyBridge.dylib
       - uses: actions/upload-artifact@v4
         with:
