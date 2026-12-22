@@ -415,9 +415,13 @@ static void JBInstallGameControllerListHook(void) {
     GCExtendedGamepad *pad = self.virtualGamepad;
     if (!pad) return;
     NSString *target = [self mappingForSource:source];
+    if ([target isEqualToString:@"Capture"]) {
+        [pad.leftThumbstickButton setValue:pressed ? 1.0f : 0.0f];
+        return;
+    }
     NSDictionary *buttons = @{@"A":pad.buttonA,@"B":pad.buttonB,@"X":pad.buttonX,@"Y":pad.buttonY,
         @"L":pad.leftShoulder,@"R":pad.rightShoulder,@"ZL":pad.leftTrigger,@"ZR":pad.rightTrigger,
-        @"Minus":pad.buttonOptions,@"Plus":pad.buttonMenu,@"Home":pad.buttonHome ?: pad.buttonMenu,@"Capture":pad.leftThumbstickButton};
+        @"Minus":pad.buttonOptions,@"Plus":pad.buttonMenu,@"Home":pad.buttonHome ?: pad.buttonMenu};
     GCControllerButtonInput *button = buttons[target];
     if (button) [button setValue:pressed ? 1.0f : 0.0f];
     if ([target isEqualToString:@"Up"] || [target isEqualToString:@"Down"] || [target isEqualToString:@"Left"] || [target isEqualToString:@"Right"]) {
@@ -592,7 +596,20 @@ static void JBInstallGameControllerListHook(void) {
     if ([lowerName containsString:@"pro controller"] || [lowerName containsString:@"switch 2 pro"]) self.controllerRoles[p.identifier] = @"pro";
     else if ([lowerName containsString:@"(l)"] || [lowerName hasSuffix:@" l"] || [lowerName containsString:@"left"]) self.controllerRoles[p.identifier] = @"left";
     else if ([lowerName containsString:@"(r)"] || [lowerName hasSuffix:@" r"] || [lowerName containsString:@"right"]) self.controllerRoles[p.identifier] = @"right";
-    else self.controllerRoles[p.identifier] = @"unknown";
+    else if (!self.controllerRoles[p.identifier].length) {
+        // Assign unnamed Joy-Con halves once, not on every advertisement. Repeated
+        // discoveries must never flip an already assigned half from L to R or R to L.
+        BOOL hasLeft = NO, hasRight = NO;
+        for (NSUUID *knownID in self.controllerRoles) {
+            if ([knownID isEqual:p.identifier]) continue;
+            NSString *knownRole = self.controllerRoles[knownID];
+            hasLeft |= [knownRole isEqualToString:@"left"];
+            hasRight |= [knownRole isEqualToString:@"right"];
+        }
+        if (!hasLeft) self.controllerRoles[p.identifier] = @"left";
+        else if (!hasRight) self.controllerRoles[p.identifier] = @"right";
+        else self.controllerRoles[p.identifier] = @"unknown";
+    }
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "BLE peripheral %{public}@ RSSI=%{public}@ manufacturer=%{public}@", name, RSSI, manufacturer);
     [self.pairingController showDevice:p advertisedName:ad[CBAdvertisementDataLocalNameKey] manufacturer:manufacturer];
     if (!self.connectedPeripheral) {
