@@ -35,6 +35,7 @@ static void JBInstallGameControllerListHook(void) {
 @property(nonatomic,weak) JBGuestController *bridge;
 @property(nonatomic,strong) UILabel *statusLabel;
 @property(nonatomic,strong) UIStackView *deviceStack;
+@property(nonatomic,strong) UIScrollView *deviceScrollView;
 @end
 
 @interface JBGuestController : NSObject <CBCentralManagerDelegate, CBPeripheralDelegate>
@@ -53,6 +54,7 @@ static void JBInstallGameControllerListHook(void) {
 @property(nonatomic,strong) os_log_t logger;
 @property(nonatomic,strong) UIWindow *pairingWindow;
 @property(nonatomic,weak) UIWindow *previousKeyWindow;
+@property(nonatomic,assign) UIInterfaceOrientation previousInterfaceOrientation;
 @property(nonatomic,strong) JBPairingViewController *pairingController;
 @property(nonatomic,strong) CBPeripheral *connectedPeripheral;
 @property(nonatomic,copy) NSString *connectionStatus;
@@ -112,19 +114,48 @@ static void JBInstallGameControllerListHook(void) {
     start.contentEdgeInsets = UIEdgeInsetsMake(16, 28, 16, 28);
     [start addTarget:self action:@selector(startPressed) forControlEvents:UIControlEventTouchUpInside];
 
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[title, subtitle, self.statusLabel, devicesTitle, self.deviceStack, scan, start]];
+    // Keep the controller list in its own bounded scroll view so long discovery
+    // results remain reachable without pushing the Start button off-screen.
+    self.deviceScrollView = [UIScrollView new];
+    self.deviceScrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.deviceScrollView.alwaysBounceVertical = YES;
+    self.deviceScrollView.showsVerticalScrollIndicator = YES;
+    self.deviceScrollView.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+    self.deviceScrollView.layer.cornerRadius = 10;
+    self.deviceScrollView.backgroundColor = [UIColor colorWithWhite:1 alpha:0.045];
+    [self.deviceScrollView addSubview:self.deviceStack];
+    self.deviceStack.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[title, subtitle, self.statusLabel, devicesTitle, self.deviceScrollView, scan, start]];
     content.axis = UILayoutConstraintAxisVertical;
     content.spacing = 18;
     content.translatesAutoresizingMaskIntoConstraints = NO;
-    [root addSubview:content];
+
+    UIScrollView *pageScroll = [UIScrollView new];
+    pageScroll.translatesAutoresizingMaskIntoConstraints = NO;
+    pageScroll.alwaysBounceVertical = YES;
+    pageScroll.showsVerticalScrollIndicator = YES;
+    pageScroll.indicatorStyle = UIScrollViewIndicatorStyleWhite;
+    [pageScroll addSubview:content];
+    [root addSubview:pageScroll];
 
     UILayoutGuide *safe = root.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [content.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:28],
-        [content.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-28],
-        [content.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
-        [content.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:24],
-        [content.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-24]
+        [pageScroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [pageScroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [pageScroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [pageScroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [content.leadingAnchor constraintEqualToAnchor:pageScroll.contentLayoutGuide.leadingAnchor constant:28],
+        [content.trailingAnchor constraintEqualToAnchor:pageScroll.contentLayoutGuide.trailingAnchor constant:-28],
+        [content.topAnchor constraintEqualToAnchor:pageScroll.contentLayoutGuide.topAnchor constant:24],
+        [content.bottomAnchor constraintEqualToAnchor:pageScroll.contentLayoutGuide.bottomAnchor constant:-24],
+        [content.widthAnchor constraintEqualToAnchor:pageScroll.frameLayoutGuide.widthAnchor constant:-56],
+        [self.deviceScrollView.heightAnchor constraintEqualToConstant:220],
+        [self.deviceStack.leadingAnchor constraintEqualToAnchor:self.deviceScrollView.contentLayoutGuide.leadingAnchor constant:10],
+        [self.deviceStack.trailingAnchor constraintEqualToAnchor:self.deviceScrollView.contentLayoutGuide.trailingAnchor constant:-10],
+        [self.deviceStack.topAnchor constraintEqualToAnchor:self.deviceScrollView.contentLayoutGuide.topAnchor constant:10],
+        [self.deviceStack.bottomAnchor constraintEqualToAnchor:self.deviceScrollView.contentLayoutGuide.bottomAnchor constant:-10],
+        [self.deviceStack.widthAnchor constraintEqualToAnchor:self.deviceScrollView.frameLayoutGuide.widthAnchor constant:-20]
     ]];
 }
 - (void)scanPressed { [self.bridge refreshScan]; }
@@ -251,6 +282,26 @@ static void JBInstallGameControllerListHook(void) {
     });
 }
 
+- (void)applyInterfaceOrientation:(UIInterfaceOrientation)orientation {
+    if (orientation == UIInterfaceOrientationUnknown) return;
+    // UIKit's public scene geometry request is preferred; the UIDevice
+    // orientation request is retained as a compatibility fallback for hosts
+    // whose scene does not accept a geometry update from an injected window.
+    UIWindowScene *scene = self.pairingWindow.windowScene;
+    if (@available(iOS 16.0, *)) {
+        UIInterfaceOrientationMask mask = (orientation == UIInterfaceOrientationPortrait) ? UIInterfaceOrientationMaskPortrait :
+            (orientation == UIInterfaceOrientationPortraitUpsideDown) ? UIInterfaceOrientationMaskPortraitUpsideDown :
+            (orientation == UIInterfaceOrientationLandscapeLeft) ? UIInterfaceOrientationMaskLandscapeLeft : UIInterfaceOrientationMaskLandscapeRight;
+        [scene requestGeometryUpdateWithPreferences:[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask] errorHandler:^(NSError *error) {
+            os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "Orientation request rejected: %{public}@", error.localizedDescription);
+        }];
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [[UIDevice currentDevice] setValue:@(orientation) forKey:@"orientation"];
+    [UIViewController attemptRotationToDeviceOrientation];
+#pragma clang diagnostic pop
+}
 - (void)installPairingGate {
     if (self.pairingWindow) return;
     UIWindowScene *scene = nil;
@@ -261,19 +312,29 @@ static void JBInstallGameControllerListHook(void) {
         }
     }
     self.previousKeyWindow = UIApplication.sharedApplication.keyWindow;
+    self.previousInterfaceOrientation = scene ? scene.interfaceOrientation : UIInterfaceOrientationUnknown;
     self.pairingWindow = scene ? [[UIWindow alloc] initWithWindowScene:scene] : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.pairingWindow.windowLevel = UIWindowLevelAlert + 2;
     self.pairingController = [JBPairingViewController new];
     self.pairingController.bridge = self;
     self.pairingWindow.rootViewController = self.pairingController;
     [self.pairingWindow makeKeyAndVisible];
+    // Present the pairing/launch gate in portrait regardless of the guest
+    // app's normal orientation; restore that exact orientation on Start.
+    [self applyInterfaceOrientation:UIInterfaceOrientationPortrait];
 }
 - (void)startGame {
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "User dismissed JoyBridge launch gate");
     self.pairingWindow.hidden = YES;
     self.pairingWindow.rootViewController = nil;
     [self.previousKeyWindow makeKeyWindow];
+    UIInterfaceOrientation restoreOrientation = self.previousInterfaceOrientation;
     self.pairingWindow = nil;
+    if (restoreOrientation != UIInterfaceOrientationUnknown) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self applyInterfaceOrientation:restoreOrientation];
+        });
+    }
     self.pairingController = nil;
     // The guest app was launched by LiveContainer already. Hiding this
     // launch gate reveals the running app; it does not relaunch the guest.
