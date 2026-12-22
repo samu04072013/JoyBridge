@@ -63,6 +63,10 @@ static void JBInstallGameControllerListHook(void) {
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSString *> *controllerRoles;
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSData *> *latestInputReports;
 @property(nonatomic,strong) NSMutableSet<NSString *> *mappedDirections;
+@property(nonatomic,assign) CGFloat currentLeftX;
+@property(nonatomic,assign) CGFloat currentLeftY;
+@property(nonatomic,assign) CGFloat currentRightX;
+@property(nonatomic,assign) CGFloat currentRightY;
 @property(nonatomic,strong) GCController *virtualController;
 @property(nonatomic,strong) GCExtendedGamepad *virtualGamepad;
 @property(nonatomic,strong) os_log_t logger;
@@ -147,8 +151,8 @@ static void JBInstallGameControllerListHook(void) {
     dot.layer.cornerRadius = 9; dot.translatesAutoresizingMaskIntoConstraints = NO;
     [pad addSubview:dot]; *dotOut = dot;
     [NSLayoutConstraint activateConstraints:@[
-        [pad.widthAnchor constraintEqualToConstant:86], [pad.heightAnchor constraintEqualToConstant:86],
-        [dot.widthAnchor constraintEqualToConstant:18], [dot.heightAnchor constraintEqualToConstant:18],
+        [pad.widthAnchor constraintEqualToConstant:112], [pad.heightAnchor constraintEqualToConstant:112],
+        [dot.widthAnchor constraintEqualToConstant:22], [dot.heightAnchor constraintEqualToConstant:22],
         [dot.centerXAnchor constraintEqualToAnchor:pad.centerXAnchor],
         [dot.centerYAnchor constraintEqualToAnchor:pad.centerYAnchor]
     ]];
@@ -160,9 +164,8 @@ static void JBInstallGameControllerListHook(void) {
     label.backgroundColor = pressed ? [UIColor colorWithRed:0.10 green:0.68 blue:0.34 alpha:1] : [UIColor colorWithWhite:1 alpha:0.12];
 }
 - (void)moveDot:(UIView *)dot inPad:(UIView *)pad x:(CGFloat)x y:(CGFloat)y {
-    CGFloat radius = 27;
-    dot.center = CGPointMake(pad.bounds.size.width/2 + MAX(-1,MIN(1,x))*radius,
-                             pad.bounds.size.height/2 - MAX(-1,MIN(1,y))*radius);
+    CGFloat radius = 42;
+    dot.transform = CGAffineTransformMakeTranslation(MAX(-1,MIN(1,x))*radius, -MAX(-1,MIN(1,y))*radius);
 }
 - (void)setLeftX:(CGFloat)lx y:(CGFloat)ly rightX:(CGFloat)rx y:(CGFloat)ry {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -414,14 +417,14 @@ static void JBInstallGameControllerListHook(void) {
     NSString *target = [self mappingForSource:source];
     NSDictionary *buttons = @{@"A":pad.buttonA,@"B":pad.buttonB,@"X":pad.buttonX,@"Y":pad.buttonY,
         @"L":pad.leftShoulder,@"R":pad.rightShoulder,@"ZL":pad.leftTrigger,@"ZR":pad.rightTrigger,
-        @"Minus":pad.buttonOptions,@"Plus":pad.buttonMenu,@"Home":pad.buttonMenu,@"Capture":pad.buttonOptions};
+        @"Minus":pad.buttonOptions,@"Plus":pad.buttonMenu,@"Home":pad.buttonHome ?: pad.buttonMenu,@"Capture":pad.leftThumbstickButton};
     GCControllerButtonInput *button = buttons[target];
     if (button) [button setValue:pressed ? 1.0f : 0.0f];
     if ([target isEqualToString:@"Up"] || [target isEqualToString:@"Down"] || [target isEqualToString:@"Left"] || [target isEqualToString:@"Right"]) {
         if (pressed) [self.mappedDirections addObject:target]; else [self.mappedDirections removeObject:target];
         CGFloat dx = ([self.mappedDirections containsObject:@"Right"] ? 1.0 : 0.0) - ([self.mappedDirections containsObject:@"Left"] ? 1.0 : 0.0);
         CGFloat dy = ([self.mappedDirections containsObject:@"Up"] ? 1.0 : 0.0) - ([self.mappedDirections containsObject:@"Down"] ? 1.0 : 0.0);
-        [pad.leftThumbstick setValueForXAxis:dx yAxis:dy];
+        [pad.dpad setValueForXAxis:dx yAxis:dy];
     }
 }
 - (void)updateVirtualControllerFromReport:(NSData *)data peripheral:(CBPeripheral *)peripheral {
@@ -451,11 +454,21 @@ static void JBInstallGameControllerListHook(void) {
     float rx = ((float)((uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8)) / 4095.0f) * 2.0f - 1.0f;
     float ry = ((float)((uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4)) / 4095.0f) * 2.0f - 1.0f;
     if (self.virtualController) {
-        if (isPro || isLeft) [self.virtualGamepad.leftThumbstick setValueForXAxis:lx yAxis:ly];
-        if (isPro || isRight) [self.virtualGamepad.rightThumbstick setValueForXAxis:rx yAxis:ry];
+        if (isPro || isLeft) {
+            self.currentLeftX = lx; self.currentLeftY = ly;
+            [self.virtualGamepad.leftThumbstick setValueForXAxis:lx yAxis:ly];
+        }
+        if (isPro || isRight) {
+            self.currentRightX = rx; self.currentRightY = ry;
+            [self.virtualGamepad.rightThumbstick setValueForXAxis:rx yAxis:ry];
+        }
     }
-    [self.pairingController.testerView setLeftX:lx y:ly rightX:rx y:ry];
-    self.connectionStatus = [NSString stringWithFormat:@"INPUT TEST  •  %@  •  %@  •  %lu-byte report  •  L %.2f, %.2f  R %.2f, %.2f", role, peripheral.name ?: @"Joy-Con 2", (unsigned long)data.length, lx, ly, rx, ry];
+    // Keep the other half's last known stick state. Reports arrive independently,
+    // so repainting both sticks from each half makes the tester visibly alternate.
+    if (isPro || isLeft) { self.currentLeftX = lx; self.currentLeftY = ly; }
+    if (isPro || isRight) { self.currentRightX = rx; self.currentRightY = ry; }
+    [self.pairingController.testerView setLeftX:self.currentLeftX y:self.currentLeftY rightX:self.currentRightX y:self.currentRightY];
+    self.connectionStatus = [NSString stringWithFormat:@"INPUT ACTIVE  •  %@ connected  •  %@", self.playerAssignments.count > 1 ? @"Both Joy-Con halves" : (peripheral.name ?: @"Controller"), role];
     [self refreshPairingUI];
 }
 
@@ -579,16 +592,7 @@ static void JBInstallGameControllerListHook(void) {
     if ([lowerName containsString:@"pro controller"] || [lowerName containsString:@"switch 2 pro"]) self.controllerRoles[p.identifier] = @"pro";
     else if ([lowerName containsString:@"(l)"] || [lowerName hasSuffix:@" l"] || [lowerName containsString:@"left"]) self.controllerRoles[p.identifier] = @"left";
     else if ([lowerName containsString:@"(r)"] || [lowerName hasSuffix:@" r"] || [lowerName containsString:@"right"]) self.controllerRoles[p.identifier] = @"right";
-    else if ([lowerName containsString:@"joy-con"] || [lowerName containsString:@"joycon"]) {
-        // For Joy-Cons that omit their side in the advertised name, assign the
-        // first one left and the next one right. Do not guess for other devices.
-        NSUInteger joyCount = 0;
-        for (NSUUID *knownID in self.controllerRoles) {
-            NSString *knownRole = self.controllerRoles[knownID];
-            if ([knownRole isEqualToString:@"left"] || [knownRole isEqualToString:@"right"]) joyCount++;
-        }
-        self.controllerRoles[p.identifier] = (joyCount % 2 == 0) ? @"left" : @"right";
-    } else if (![self.controllerRoles[p.identifier] length]) self.controllerRoles[p.identifier] = @"unknown";
+    else self.controllerRoles[p.identifier] = @"unknown";
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "BLE peripheral %{public}@ RSSI=%{public}@ manufacturer=%{public}@", name, RSSI, manufacturer);
     [self.pairingController showDevice:p advertisedName:ad[CBAdvertisementDataLocalNameKey] manufacturer:manufacturer];
     if (!self.connectedPeripheral) {
