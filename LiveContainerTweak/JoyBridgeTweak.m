@@ -424,6 +424,12 @@ static void JBInstallGameControllerListHook(void) {
         @"Minus":pad.buttonOptions,@"Plus":pad.buttonMenu,@"Home":pad.buttonHome ?: pad.buttonMenu};
     GCControllerButtonInput *button = buttons[target];
     if (button) [button setValue:pressed ? 1.0f : 0.0f];
+    else if ([target isEqualToString:@"Minus"]) [pad.buttonOptions setValue:pressed ? 1.0f : 0.0f];
+    else if ([target isEqualToString:@"Plus"]) [pad.buttonMenu setValue:pressed ? 1.0f : 0.0f];
+    else if ([target isEqualToString:@"Home"]) {
+        if (pad.buttonHome) [pad.buttonHome setValue:pressed ? 1.0f : 0.0f];
+        else [pad.buttonMenu setValue:pressed ? 1.0f : 0.0f];
+    }
     if ([target isEqualToString:@"Up"] || [target isEqualToString:@"Down"] || [target isEqualToString:@"Left"] || [target isEqualToString:@"Right"]) {
         if (pressed) [self.mappedDirections addObject:target]; else [self.mappedDirections removeObject:target];
         CGFloat dx = ([self.mappedDirections containsObject:@"Right"] ? 1.0 : 0.0) - ([self.mappedDirections containsObject:@"Left"] ? 1.0 : 0.0);
@@ -453,10 +459,17 @@ static void JBInstallGameControllerListHook(void) {
         BOOL belongsToRight = [@[@"ZR",@"R",@"A",@"B",@"X",@"Y",@"Plus",@"Home",@"Capture"] containsObject:source];
         if (isPro || (isLeft && belongsToLeft) || (isRight && belongsToRight) || (!isLeft && !isRight && !isPro)) [self setMappedButton:source pressed:pressed];
     }
-    float lx = ((float)((uint16_t)b[10] | ((uint16_t)(b[11] & 0x0F) << 8)) / 4095.0f) * 2.0f - 1.0f;
-    float ly = ((float)((uint16_t)(b[11] >> 4) | ((uint16_t)b[12] << 4)) / 4095.0f) * 2.0f - 1.0f;
-    float rx = ((float)((uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8)) / 4095.0f) * 2.0f - 1.0f;
-    float ry = ((float)((uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4)) / 4095.0f) * 2.0f - 1.0f;
+    // The common report carries uncalibrated 12-bit stick values. Mapping the
+    // entire 0..4095 range to -1..1 halves usable travel because the mechanical
+    // stick range is centered near 2048 and spans roughly 1024 counts per side.
+    uint16_t rawLX = (uint16_t)b[10] | ((uint16_t)(b[11] & 0x0F) << 8);
+    uint16_t rawLY = (uint16_t)(b[11] >> 4) | ((uint16_t)b[12] << 4);
+    uint16_t rawRX = (uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8);
+    uint16_t rawRY = (uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4);
+    float lx = fmaxf(-1.0f, fminf(1.0f, ((float)rawLX - 2048.0f) / 1024.0f));
+    float ly = fmaxf(-1.0f, fminf(1.0f, ((float)rawLY - 2048.0f) / 1024.0f));
+    float rx = fmaxf(-1.0f, fminf(1.0f, ((float)rawRX - 2048.0f) / 1024.0f));
+    float ry = fmaxf(-1.0f, fminf(1.0f, ((float)rawRY - 2048.0f) / 1024.0f));
     if (self.virtualController) {
         if (isPro || isLeft) {
             self.currentLeftX = lx; self.currentLeftY = ly;
