@@ -61,7 +61,7 @@ static void JBInstallGameControllerListHook(void) {
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSNumber *> *playerAssignments;
 @property(nonatomic,strong) NSMutableSet<NSUUID *> *pendingLEDCommands;
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSString *> *controllerRoles;
-@property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSData *> *latestInputReports;
+@property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSData *> *latestInputReports;\n@property(nonatomic,strong) NSMutableSet<NSString *> *mappedDirections;
 @property(nonatomic,strong) GCVirtualController *virtualController;
 @property(nonatomic,strong) GCExtendedGamepad *virtualGamepad;
 @property(nonatomic,strong) os_log_t logger;
@@ -319,7 +319,7 @@ static void JBInstallGameControllerListHook(void) {
         row.contentEdgeInsets = UIEdgeInsetsMake(9, 12, 9, 12);
         [row addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
             UIAlertController *picker = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Map %@", source] message:@"Choose the output button" preferredStyle:UIAlertControllerStyleActionSheet];
-            NSArray *targets = @[@"A",@"B",@"X",@"Y",@"L",@"R",@"ZL",@"ZR",@"Minus",@"Plus",@"Home",@"Capture",@"Unmapped"];
+            NSArray *targets = @[@"A",@"B",@"X",@"Y",@"L",@"R",@"ZL",@"ZR",@"Minus",@"Plus",@"Home",@"Capture",@"Up",@"Down",@"Left",@"Right",@"Unmapped"];
             for (NSString *choice in targets) {
                 [picker addAction:[UIAlertAction actionWithTitle:choice style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
                     [self.bridge setMapping:choice forSource:source];
@@ -353,7 +353,7 @@ static void JBInstallGameControllerListHook(void) {
         _playerAssignments = [NSMutableDictionary dictionary];
         _pendingLEDCommands = [NSMutableSet set];
         _controllerRoles = [NSMutableDictionary dictionary];
-        _latestInputReports = [NSMutableDictionary dictionary];
+        _latestInputReports = [NSMutableDictionary dictionary];\n        _mappedDirections = [NSMutableSet set];
         _logger = os_log_create("com.joybridge.livecontainer", "GuestTweak");
         _connectionStatus = @"Bluetooth: starting…";
         os_log_with_type(_logger, OS_LOG_TYPE_DEFAULT, "JoyBridge tweak loaded in guest: %{public}@", NSBundle.mainBundle.bundleIdentifier);
@@ -416,6 +416,13 @@ static void JBInstallGameControllerListHook(void) {
         @"L":GCInputLeftShoulder,@"R":GCInputRightShoulder,@"ZL":GCInputLeftTrigger,@"ZR":GCInputRightTrigger,
         @"Minus":GCInputButtonOptions,@"Plus":GCInputButtonMenu,@"Home":GCInputButtonMenu,@"Capture":GCInputButtonOptions};
     NSString *element = elements[target];
+    if ([target isEqualToString:@"Up"] || [target isEqualToString:@"Down"] || [target isEqualToString:@"Left"] || [target isEqualToString:@"Right"]) {
+        if (pressed) [self.mappedDirections addObject:target]; else [self.mappedDirections removeObject:target];
+        CGFloat dx = ([self.mappedDirections containsObject:@"Right"] ? 1.0 : 0.0) - ([self.mappedDirections containsObject:@"Left"] ? 1.0 : 0.0);
+        CGFloat dy = ([self.mappedDirections containsObject:@"Up"] ? 1.0 : 0.0) - ([self.mappedDirections containsObject:@"Down"] ? 1.0 : 0.0);
+        [self.virtualController setPosition:CGPointMake(dx,dy) forDirectionPadElement:GCInputLeftThumbstick];
+        return;
+    }
     if ([target isEqualToString:@"Unmapped"] || !element) return;
     [self.virtualController setValue:pressed ? 1.0 : 0.0 forButtonElement:element];
 }
