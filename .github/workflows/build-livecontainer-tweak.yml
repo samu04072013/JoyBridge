@@ -27,7 +27,7 @@ jobs:
           find .theos packages -maxdepth 5 -type f -print
           mkdir -p output
           cp packages/*.deb output/
-          find .theos -type f -name 'JoyBridge.dylib' -exec cp {} output/ \\;
+          find .theos -type f -name 'JoyBridge.dylib' -exec cp {} output/ \;
           test -s output/JoyBridge.dylib
       - uses: actions/upload-artifact@v4
         with:
