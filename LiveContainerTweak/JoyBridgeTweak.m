@@ -483,6 +483,13 @@ static void JBInstallGameControllerListHook(void) {
         BOOL pressed=[entry[1] boolValue];
         [self setMappedButton:source pressed:pressed];
     }
+    // The common report carries uncalibrated 12-bit stick values. Mapping the
+    // entire 0..4095 range to -1..1 halves usable travel because the mechanical
+    // stick range is centered near 2048 and spans roughly 1024 counts per side.
+    uint16_t rawLX = (uint16_t)b[10] | ((uint16_t)(b[11] & 0x0F) << 8);
+    uint16_t rawLY = (uint16_t)(b[11] >> 4) | ((uint16_t)b[12] << 4);
+    uint16_t rawRX = (uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8);
+    uint16_t rawRY = (uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4);
     if (self.calibratingSticks) {
         void (^sample)(NSString *, uint16_t) = ^(NSString *key, uint16_t value) {
             NSMutableArray<NSNumber *> *values = self.stickCalibrationSamples[key];
@@ -491,13 +498,6 @@ static void JBInstallGameControllerListHook(void) {
         if (isPro || isLeft) { sample(@"leftX", rawLX); sample(@"leftY", rawLY); }
         if (isPro || isRight) { sample(@"rightX", rawRX); sample(@"rightY", rawRY); }
     }
-    // The common report carries uncalibrated 12-bit stick values. Mapping the
-    // entire 0..4095 range to -1..1 halves usable travel because the mechanical
-    // stick range is centered near 2048 and spans roughly 1024 counts per side.
-    uint16_t rawLX = (uint16_t)b[10] | ((uint16_t)(b[11] & 0x0F) << 8);
-    uint16_t rawLY = (uint16_t)(b[11] >> 4) | ((uint16_t)b[12] << 4);
-    uint16_t rawRX = (uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8);
-    uint16_t rawRY = (uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4);
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     float centerLX = [prefs objectForKey:@"JoyBridge.StickCenter.leftX"] ? [prefs floatForKey:@"JoyBridge.StickCenter.leftX"] : 2048.0f;
     float centerLY = [prefs objectForKey:@"JoyBridge.StickCenter.leftY"] ? [prefs floatForKey:@"JoyBridge.StickCenter.leftY"] : 2048.0f;
