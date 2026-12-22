@@ -77,7 +77,7 @@ static void JBInstallGameControllerListHook(void) {
     title.textColor = UIColor.whiteColor;
 
     UILabel *subtitle = [UILabel new];
-    subtitle.text = @"Connect your Joy-Con 2, then start the game.";
+    subtitle.text = @"Pair one Pro Controller or a left/right Joy-Con 2 pair. Test inputs here, then start the game.";
     subtitle.font = [UIFont systemFontOfSize:15];
     subtitle.textColor = [UIColor colorWithWhite:0.82 alpha:1];
     subtitle.numberOfLines = 0;
@@ -452,13 +452,16 @@ static void JBInstallGameControllerListHook(void) {
     }
     if ([c.UUID.UUIDString.uppercaseString isEqualToString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD2"] && c.isNotifying) {
         [self installVirtualController];
-        os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Joy-Con input notifications enabled; synthetic gamepad is available to guest");
+        os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Controller input notifications enabled; synthetic gamepad is available to guest");
     }
 }
 - (void)peripheral:(CBPeripheral *)p didUpdateValueForCharacteristic:(CBCharacteristic *)c error:(NSError *)error {
     if (error) { os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "Notify error: %{public}@", error.localizedDescription); return; }
     NSData *d = c.value ?: [NSData data];
-    if ([c.UUID.UUIDString.uppercaseString isEqualToString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD2"]) [self updateVirtualControllerFromReport:d];
+    if ([c.UUID.UUIDString.uppercaseString isEqualToString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD2"]) {
+        [self.latestInputReports setObject:d forKey:p.identifier];
+        [self updateVirtualControllerFromReport:d peripheral:p];
+    }
     NSString *uuid = c.UUID.UUIDString.uppercaseString;
     if ([uuid isEqualToString:@"C765A961-D9D8-4D36-A20A-5315B111836A"] && [self.pendingLEDCommands containsObject:p.identifier]) {
         [self.pendingLEDCommands removeObject:p.identifier];
