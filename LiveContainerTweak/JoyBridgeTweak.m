@@ -4,15 +4,19 @@
 #import <GameController/GameController.h>
 #import <os/log.h>
 #import <objc/runtime.h>
+#import <os/lock.h>
 
 @class JBGuestController;
 
 static GCController *JBInjectedController;
+static os_unfair_lock JBInjectedControllerLock = OS_UNFAIR_LOCK_INIT;
 static NSArray *(*JBOriginalControllerList)(id, SEL);
 
 static NSArray *JBControllerListWithJoyBridge(id self, SEL command) {
     NSArray *controllers = JBOriginalControllerList ? JBOriginalControllerList(self, command) : @[];
+    os_unfair_lock_lock(&JBInjectedControllerLock);
     GCController *injected = JBInjectedController;
+    os_unfair_lock_unlock(&JBInjectedControllerLock);
     if (!injected || [controllers containsObject:injected]) return controllers;
     return [controllers arrayByAddingObject:injected];
 }
@@ -182,10 +186,14 @@ static void JBInstallGameControllerListHook(void) {
             os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "Could not create extended-gamepad snapshot");
             return;
         }
-        snapshot.playerIndex = GCControllerPlayerIndex1;
+        NSUInteger assignedPlayer = self.connectedPeripheral ? [self.playerAssignments[self.connectedPeripheral.identifier] unsignedIntegerValue] : 1;
+        if (assignedPlayer < 1 || assignedPlayer > 8) assignedPlayer = 1;
+        snapshot.playerIndex = (GCControllerPlayerIndex)(assignedPlayer - 1);
         self.virtualController = snapshot;
         self.virtualGamepad = snapshot.extendedGamepad;
+        os_unfair_lock_lock(&JBInjectedControllerLock);
         JBInjectedController = snapshot;
+        os_unfair_lock_unlock(&JBInjectedControllerLock);
         dispatch_async(dispatch_get_main_queue(), ^{
             [[NSNotificationCenter defaultCenter] postNotificationName:GCControllerDidConnectNotification object:snapshot];
         });
@@ -224,7 +232,9 @@ static void JBInstallGameControllerListHook(void) {
 - (void)removeVirtualController {
     GCController *snapshot = self.virtualController;
     if (!snapshot) return;
+    os_unfair_lock_lock(&JBInjectedControllerLock);
     if (JBInjectedController == snapshot) JBInjectedController = nil;
+    os_unfair_lock_unlock(&JBInjectedControllerLock);
     self.virtualController = nil;
     self.virtualGamepad = nil;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -437,8 +447,8 @@ static void JBInstallGameControllerListHook(void) {
     const unsigned char *b = d.bytes;
     NSMutableString *hex = [NSMutableString string];
     for (NSUInteger i=0; i<d.length; i++) [hex appendFormat:@"%02X ", b[i]];
-    // Input reception is logged; mapping these reports into Minecraft's
-    // GCController input API is a separate feature and is not claimed here.
+    // Raw reports remain in the device log for protocol diagnostics. The parsed
+    // button/stick state is forwarded to the synthetic extended-gamepad snapshot.
     os_log_with_type(self.logger, OS_LOG_TYPE_DEBUG, "Joy-Con report (%{public}lu bytes): %{public}@", (unsigned long)d.length, hex);
 }
 @end
