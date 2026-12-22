@@ -330,7 +330,16 @@ static void JBInstallGameControllerListHook(void) {
     if ([lowerName containsString:@"pro controller"] || [lowerName containsString:@"switch 2 pro"]) self.controllerRoles[p.identifier] = @"pro";
     else if ([lowerName containsString:@"(l)"] || [lowerName hasSuffix:@" l"] || [lowerName containsString:@"left"]) self.controllerRoles[p.identifier] = @"left";
     else if ([lowerName containsString:@"(r)"] || [lowerName hasSuffix:@" r"] || [lowerName containsString:@"right"]) self.controllerRoles[p.identifier] = @"right";
-    else if (![self.controllerRoles[p.identifier] length]) self.controllerRoles[p.identifier] = @"unknown";
+    else if ([lowerName containsString:@"joy-con"] || [lowerName containsString:@"joycon"]) {
+        // For Joy-Cons that omit their side in the advertised name, assign the
+        // first one left and the next one right. Do not guess for other devices.
+        NSUInteger joyCount = 0;
+        for (NSUUID *knownID in self.controllerRoles) {
+            NSString *knownRole = self.controllerRoles[knownID];
+            if ([knownRole isEqualToString:@"left"] || [knownRole isEqualToString:@"right"]) joyCount++;
+        }
+        self.controllerRoles[p.identifier] = (joyCount % 2 == 0) ? @"left" : @"right";
+    } else if (![self.controllerRoles[p.identifier] length]) self.controllerRoles[p.identifier] = @"unknown";
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "BLE peripheral %{public}@ RSSI=%{public}@ manufacturer=%{public}@", name, RSSI, manufacturer);
     [self.pairingController showDevice:p];
     if (!self.connectedPeripheral) {
@@ -350,7 +359,20 @@ static void JBInstallGameControllerListHook(void) {
 - (void)centralManager:(CBCentralManager *)central didConnectPeripheral:(CBPeripheral *)p {
     if (!self.connectedPeripheral) self.connectedPeripheral = p;
     [self.connecting removeObject:p.identifier];
-    NSUInteger player = [self nextAvailablePlayerNumber];
+    NSString *role = self.controllerRoles[p.identifier] ?: @"unknown";
+    NSUInteger player = 0;
+    if ([role isEqualToString:@"left"] || [role isEqualToString:@"right"]) {
+        // The left and right Joy-Con halves share one player slot and therefore
+        // become one logical extended gamepad instead of Player 1 + Player 2.
+        NSString *opposite = [role isEqualToString:@"left"] ? @"right" : @"left";
+        for (NSUUID *knownID in self.playerAssignments) {
+            if ([self.controllerRoles[knownID] isEqualToString:opposite]) {
+                player = [self.playerAssignments[knownID] unsignedIntegerValue];
+                break;
+            }
+        }
+    }
+    if (player == 0) player = [self nextAvailablePlayerNumber];
     if (player == 0) {
         self.connectionStatus = @"All eight player slots are occupied.";
         [self refreshPairingUI];
