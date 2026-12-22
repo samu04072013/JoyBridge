@@ -77,7 +77,7 @@ static void JBInstallGameControllerListHook(void) {
     title.textColor = UIColor.whiteColor;
 
     UILabel *subtitle = [UILabel new];
-    subtitle.text = @"Pair one Pro Controller or a left/right Joy-Con 2 pair. Test inputs here, then start the game.";
+    subtitle.text = @"Scan nearby BLE devices. Pair both Joy-Con 2 halves separately. Classic Bluetooth HID controllers that iOS does not expose to apps cannot be read through CoreBluetooth.";
     subtitle.font = [UIFont systemFontOfSize:15];
     subtitle.textColor = [UIColor colorWithWhite:0.82 alpha:1];
     subtitle.numberOfLines = 0;
@@ -291,7 +291,7 @@ static void JBInstallGameControllerListHook(void) {
     }
     [self.peripherals removeAllObjects];
     [self.pairingController removeAllDevices];
-    self.connectionStatus = @"Scanning for Joy-Con 2 and Pro Controllers…";
+    self.connectionStatus = @"Scanning for nearby Bluetooth LE devices…";
     [self refreshPairingUI];
     [self.central stopScan];
     [self.central scanForPeripheralsWithServices:nil options:@{CBCentralManagerScanOptionAllowDuplicatesKey:@NO}];
@@ -299,7 +299,7 @@ static void JBInstallGameControllerListHook(void) {
 - (void)centralManagerDidUpdateState:(CBCentralManager *)central {
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "BLE state=%{public}ld", (long)central.state);
     if (central.state == CBManagerStatePoweredOn) {
-        self.connectionStatus = @"Bluetooth ready. Searching for Joy-Con 2 and Pro Controllers…";
+        self.connectionStatus = @"Bluetooth ready. Searching for nearby BLE devices…";
         [self refreshPairingUI];
         [self refreshScan];
     } else {
@@ -320,23 +320,21 @@ static void JBInstallGameControllerListHook(void) {
 }
 - (void)centralManager:(CBCentralManager *)central didDiscoverPeripheral:(CBPeripheral *)p
  advertisementData:(NSDictionary<NSString *,id> *)ad RSSI:(NSNumber *)RSSI {
-    NSString *name = ad[CBAdvertisementDataLocalNameKey] ?: p.name ?: @"";
+    NSString *name = ad[CBAdvertisementDataLocalNameKey] ?: p.name ?: @"Unnamed BLE device";
     NSData *manufacturer = ad[CBAdvertisementDataManufacturerDataKey];
-    if (![self isJoyConCandidate:name manufacturer:manufacturer]) return;
+    // Do not discard devices by name/manufacturer. Third-party controllers often
+    // advertise a generic product name or omit manufacturer data entirely.
     self.peripherals[p.identifier] = p;
     p.delegate = self;
     NSString *lowerName = name.lowercaseString;
     if ([lowerName containsString:@"pro controller"] || [lowerName containsString:@"switch 2 pro"]) self.controllerRoles[p.identifier] = @"pro";
     else if ([lowerName containsString:@"(l)"] || [lowerName hasSuffix:@" l"] || [lowerName containsString:@"left"]) self.controllerRoles[p.identifier] = @"left";
     else if ([lowerName containsString:@"(r)"] || [lowerName hasSuffix:@" r"] || [lowerName containsString:@"right"]) self.controllerRoles[p.identifier] = @"right";
-    else if (![self.controllerRoles[p.identifier] length]) {
-        NSUInteger joyCount = 0; for (NSString *role in self.controllerRoles.allValues) if (![role isEqualToString:@"pro"]) joyCount++;
-        self.controllerRoles[p.identifier] = joyCount == 0 ? @"left" : @"right";
-    }
-    os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Joy-Con candidate %{public}@ RSSI=%{public}@", name, RSSI);
+    else if (![self.controllerRoles[p.identifier] length]) self.controllerRoles[p.identifier] = @"unknown";
+    os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "BLE peripheral %{public}@ RSSI=%{public}@ manufacturer=%{public}@", name, RSSI, manufacturer);
     [self.pairingController showDevice:p];
-    if (self.peripherals.count == 1 && !self.connectedPeripheral) {
-        self.connectionStatus = @"Joy-Con found. Tap it to connect.";
+    if (!self.connectedPeripheral) {
+        self.connectionStatus = [NSString stringWithFormat:@"Found %@. Tap a device to inspect/connect.", name];
         [self refreshPairingUI];
     }
 }
@@ -344,7 +342,8 @@ static void JBInstallGameControllerListHook(void) {
     if (!p || self.central.state != CBManagerStatePoweredOn) return;
     self.connectionStatus = [NSString stringWithFormat:@"Connecting to %@…", p.name ?: @"Joy-Con 2"];
     [self refreshPairingUI];
-    [self.central stopScan];
+    // Keep scanning while a peripheral connects so the other Joy-Con half
+    // can still be discovered and paired without requiring a second scan.
     [self.connecting addObject:p.identifier];
     [self.central connectPeripheral:p options:nil];
 }
@@ -362,7 +361,9 @@ static void JBInstallGameControllerListHook(void) {
     self.connectionStatus = [NSString stringWithFormat:@"Connected. Automatically assigning Player %lu…", (unsigned long)player];
     [self refreshPairingUI];
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Connected %{public}@; auto-assigned player %lu", p.name, (unsigned long)player);
-    [p discoverServices:@[[CBUUID UUIDWithString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD0"]]];
+    // Enumerate all GATT services. Some third-party BLE devices use different
+    // service UUIDs; report their layout instead of silently filtering them.
+    [p discoverServices:nil];
 }
 - (NSUInteger)nextAvailablePlayerNumber {
     NSMutableSet<NSNumber *> *used = [NSMutableSet setWithArray:self.playerAssignments.allValues];
@@ -417,19 +418,32 @@ static void JBInstallGameControllerListHook(void) {
         }
     }
     CBCharacteristic *response = self.responseCharacteristics[p.identifier];
-    if (response) {
-        [p setNotifyValue:YES forCharacteristic:response];
-    } else {
-        self.connectionStatus = @"Connected, but Joy-Con command-response characteristic was not found.";
+    CBCharacteristic *input = self.inputCharacteristics[p.identifier];
+    if (response) [p setNotifyValue:YES forCharacteristic:response];
+    if (input && !response) {
+        self.connectionStatus = @"Input characteristic found; enabling input notifications (no command-response characteristic).";
         [self refreshPairingUI];
+        [p setNotifyValue:YES forCharacteristic:input];
+    } else if (!input) {
+        NSMutableArray *uuids = [NSMutableArray array];
+        for (CBService *service in p.services) {
+            for (CBCharacteristic *characteristic in service.characteristics) {
+                [uuids addObject:characteristic.UUID.UUIDString];
+            }
+        }
+        self.connectionStatus = [NSString stringWithFormat:@"Connected to %@, but no known Joy-Con input characteristic was found. GATT: %@", p.name ?: @"BLE device", uuids.count ? [uuids componentsJoinedByString:@", "] : @"no characteristics"];
+        [self refreshPairingUI];
+        os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Unknown GATT layout for %{public}@: %{public}@", p.name, uuids);
     }
 }
 - (void)sendPlayerLEDCommandToPeripheral:(CBPeripheral *)p {
     NSNumber *assigned = self.playerAssignments[p.identifier];
     CBCharacteristic *command = self.commandCharacteristics[p.identifier];
     if (!assigned || !command) {
-        self.connectionStatus = @"Connected, but the LED command characteristic is unavailable.";
+        self.connectionStatus = @"Connected. No player-LED command characteristic; enabling input directly.";
         [self refreshPairingUI];
+        CBCharacteristic *input = self.inputCharacteristics[p.identifier];
+        if (input) [p setNotifyValue:YES forCharacteristic:input];
         return;
     }
     static const uint8_t patterns[8] = {0x01,0x03,0x07,0x0F,0x09,0x05,0x0D,0x06};
