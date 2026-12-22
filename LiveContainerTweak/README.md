@@ -22,3 +22,10 @@ A tweak loaded inside one app cannot make iOS register a system-wide physical co
 ### Automatic player indicator assignment
 
 When a Joy-Con 2 connects, the tweak automatically assigns the lowest available player slot (Player 1 first, then 2–8) and sends the matching player-LED command through the command characteristic. It waits for the command-response notification before reporting the assignment as complete, then enables the common input-report notification. A disconnected controller releases its player slot.
+
+
+### Synthetic GameController input (experimental)
+
+The tweak now creates an extended-gamepad snapshot and hooks the guest process's `+[GCController controllers]` result so the snapshot is discoverable inside the injected app. It posts GameController connect/disconnect notifications and updates the snapshot from Joy-Con 2 BLE input reports. The current button bit assignments are provisional; stick values are normalized from the parsed 12-bit axes.
+
+This is an in-process compatibility technique, not system-wide iOS controller registration. Minecraft may cache the controller list or depend on live input callbacks rather than polling. The implementation has not yet been validated in Minecraft on-device, and the report button layout still needs confirmation from real Joy-Con 2 captures.
