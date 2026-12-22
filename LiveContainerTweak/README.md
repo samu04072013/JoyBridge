@@ -36,3 +36,10 @@ This is an in-process compatibility technique, not system-wide iOS controller re
 Once Joy-Con 2 input notifications are active, the tweak creates an extended-gamepad snapshot and hooks the guest process's `+[GCController controllers]` result so the snapshot is discoverable inside the injected app. It posts GameController connect/disconnect notifications and updates the snapshot from Joy-Con 2 BLE input reports. The current button bit assignments are provisional; stick values are normalized from the parsed 12-bit axes.
 
 This is an in-process compatibility technique, not system-wide iOS controller registration. Minecraft may cache the controller list or depend on live input callbacks rather than polling. The implementation has not yet been validated in Minecraft on-device, and the report button layout still needs confirmation from real Joy-Con 2 captures.
+
+
+## Controller support and startup tester
+
+The startup gate now scans for Joy-Con 2 and Nintendo Switch 2 Pro Controller names. Multiple Joy-Con 2 peripherals can be connected: devices identified as `(L)` or left are mapped to the left stick, left shoulder/trigger and D-pad; `(R)` or right devices are mapped to the right stick, right shoulder/trigger and face buttons. A device named Pro Controller is mapped as a full extended gamepad. If a Joy-Con name does not advertise its side, the first unnamed Joy-Con is assigned left and the next right. The startup screen doubles as a live input tester and displays the latest report size, button bitfield and stick values when input reports arrive.
+
+**Limitations:** this is still experimental. Nintendo Switch 2 Pro Controller GATT compatibility and exact report/button layouts have not been verified on hardware. Joy-Con side detection relies on advertised names, not the controller product-ID memory read. The synthetic `GCController` snapshot is an in-process compatibility technique, not system-level controller registration. Verify actual in-game input on the target iPhone before treating support as complete.
