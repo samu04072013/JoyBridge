@@ -159,8 +159,8 @@ static void JBInstallGameControllerListHook(void) {
         _responseCharacteristics = [NSMutableDictionary dictionary];
         _playerAssignments = [NSMutableDictionary dictionary];
         _pendingLEDCommands = [NSMutableSet set];
-        [self installVirtualController];
         _logger = os_log_create("com.joybridge.livecontainer", "GuestTweak");
+        [self installVirtualController];
         _connectionStatus = @"Bluetooth: starting…";
         os_log_with_type(_logger, OS_LOG_TYPE_DEFAULT, "JoyBridge tweak loaded in guest: %{public}@", NSBundle.mainBundle.bundleIdentifier);
         dispatch_async(dispatch_get_main_queue(), ^{
