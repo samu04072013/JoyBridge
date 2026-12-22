@@ -83,6 +83,7 @@ static void JBInstallGameControllerListHook(void) {
 - (void)installVirtualController;
 - (void)updateVirtualControllerFromReport:(NSData *)data peripheral:(CBPeripheral *)peripheral {
     if (data.length < 16) return;
+    const uint8_t *b = data.bytes;
 
     // joy2con's Linux driver does not assign the common-report button bytes
     // to a presumed physical side. It ORs the latest state from both halves:
