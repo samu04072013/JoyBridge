@@ -401,7 +401,7 @@ static void JBInstallGameControllerListHook(void) {
 }
 
 - (NSString *)mappingForSource:(NSString *)source {
-    NSDictionary *defaults = @{@ "A":@"A",@"B":@"B",@"X":@"X",@"Y":@"Y",@"L":@"L",@"R":@"R",@"ZL":@"ZL",@"ZR":@"ZR",@"Minus":@"Minus",@"Plus":@"Plus",@"Home":@"Home",@"Capture":@"Capture",@"Up":@"Up",@"Down":@"Down",@"Left":@"Left",@"Right":@"Right"};
+    NSDictionary *defaults = @{@"A":@"A",@"B":@"B",@"X":@"X",@"Y":@"Y",@"L":@"L",@"R":@"R",@"ZL":@"ZL",@"ZR":@"ZR",@"Minus":@"Minus",@"Plus":@"Plus",@"Home":@"Home",@"Capture":@"Capture",@"Up":@"Up",@"Down":@"Down",@"Left":@"Left",@"Right":@"Right"};
     return [[NSUserDefaults standardUserDefaults] stringForKey:[@"JoyBridge.Remap." stringByAppendingString:source]] ?: defaults[source] ?: source;
 }
 - (void)setMapping:(NSString *)target forSource:(NSString *)source {
