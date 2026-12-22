@@ -19,6 +19,7 @@
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, CBCharacteristic *> *inputCharacteristics;
 @property(nonatomic,strong) os_log_t logger;
 @property(nonatomic,strong) UIWindow *pairingWindow;
+@property(nonatomic,weak) UIWindow *previousKeyWindow;
 @property(nonatomic,strong) JBPairingViewController *pairingController;
 @property(nonatomic,strong) CBPeripheral *connectedPeripheral;
 @property(nonatomic,copy) NSString *connectionStatus;
@@ -144,6 +145,7 @@
             break;
         }
     }
+    self.previousKeyWindow = UIApplication.sharedApplication.keyWindow;
     self.pairingWindow = scene ? [[UIWindow alloc] initWithWindowScene:scene] : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.pairingWindow.windowLevel = UIWindowLevelAlert + 2;
     self.pairingController = [JBPairingViewController new];
@@ -155,6 +157,7 @@
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "User dismissed JoyBridge launch gate");
     self.pairingWindow.hidden = YES;
     self.pairingWindow.rootViewController = nil;
+    [self.previousKeyWindow makeKeyWindow];
     self.pairingWindow = nil;
     self.pairingController = nil;
     // The guest app was launched by LiveContainer already. Hiding this
