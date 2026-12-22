@@ -429,7 +429,7 @@ static void JBInstallGameControllerListHook(void) {
     const uint8_t *b = data.bytes;
     // Switch 2 common input report 0x05: buttons are four bytes at offset 4;
     // axes are packed 12-bit values beginning at offset 10.
-    uint8_t b0=b[4], b1=b[5], b2=b[6], b3=b[7];
+    uint8_t b0=b[4], b1=b[5], b2=b[6];
     NSString *role = self.controllerRoles[peripheral.identifier] ?: @"unknown";
     BOOL isPro = [role isEqualToString:@"pro"];
     BOOL isLeft = [role isEqualToString:@"left"];
@@ -451,8 +451,8 @@ static void JBInstallGameControllerListHook(void) {
     float rx = ((float)((uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8)) / 4095.0f) * 2.0f - 1.0f;
     float ry = ((float)((uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4)) / 4095.0f) * 2.0f - 1.0f;
     if (self.virtualController) {
-        if (isPro || isLeft) [self.virtualController setPosition:CGPointMake(lx,ly) forDirectionPadElement:GCInputLeftThumbstick];
-        if (isPro || isRight) [self.virtualController setPosition:CGPointMake(rx,ry) forDirectionPadElement:GCInputRightThumbstick];
+        if (isPro || isLeft) [self.virtualGamepad.leftThumbstick setValueForXAxis:lx yAxis:ly];
+        if (isPro || isRight) [self.virtualGamepad.rightThumbstick setValueForXAxis:rx yAxis:ry];
     }
     [self.pairingController.testerView setLeftX:lx y:ly rightX:rx y:ry];
     self.connectionStatus = [NSString stringWithFormat:@"INPUT TEST  •  %@  •  %@  •  %lu-byte report  •  L %.2f, %.2f  R %.2f, %.2f", role, peripheral.name ?: @"Joy-Con 2", (unsigned long)data.length, lx, ly, rx, ry];
