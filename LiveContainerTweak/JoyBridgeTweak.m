@@ -46,6 +46,8 @@ static void JBInstallGameControllerListHook(void) {
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, CBCharacteristic *> *responseCharacteristics;
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSNumber *> *playerAssignments;
 @property(nonatomic,strong) NSMutableSet<NSUUID *> *pendingLEDCommands;
+@property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSString *> *controllerRoles;
+@property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSData *> *latestInputReports;
 @property(nonatomic,strong) GCController *virtualController;
 @property(nonatomic,strong) GCExtendedGamepad *virtualGamepad;
 @property(nonatomic,strong) os_log_t logger;
@@ -59,7 +61,7 @@ static void JBInstallGameControllerListHook(void) {
 - (void)startGame;
 - (void)refreshPairingUI;
 - (void)installVirtualController;
-- (void)updateVirtualControllerFromReport:(NSData *)data;
+- (void)updateVirtualControllerFromReport:(NSData *)data peripheral:(CBPeripheral *)peripheral;
 - (void)removeVirtualController;
 @end
 
@@ -131,7 +133,7 @@ static void JBInstallGameControllerListHook(void) {
     for (UIView *view in self.deviceStack.arrangedSubviews) {
         if ([view.accessibilityIdentifier isEqualToString:peripheral.identifier.UUIDString]) return;
     }
-    NSString *name = peripheral.name.length ? peripheral.name : @"Joy-Con 2";
+    NSString *name = peripheral.name.length ? peripheral.name : @"Nintendo controller";
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     [button setTitle:[NSString stringWithFormat:@"＋  %@", name] forState:UIControlStateNormal];
     [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -164,6 +166,8 @@ static void JBInstallGameControllerListHook(void) {
         _responseCharacteristics = [NSMutableDictionary dictionary];
         _playerAssignments = [NSMutableDictionary dictionary];
         _pendingLEDCommands = [NSMutableSet set];
+        _controllerRoles = [NSMutableDictionary dictionary];
+        _latestInputReports = [NSMutableDictionary dictionary];
         _logger = os_log_create("com.joybridge.livecontainer", "GuestTweak");
         _connectionStatus = @"Bluetooth: starting…";
         os_log_with_type(_logger, OS_LOG_TYPE_DEFAULT, "JoyBridge tweak loaded in guest: %{public}@", NSBundle.mainBundle.bundleIdentifier);
@@ -201,32 +205,37 @@ static void JBInstallGameControllerListHook(void) {
     }
 }
 
-- (void)updateVirtualControllerFromReport:(NSData *)data {
+- (void)updateVirtualControllerFromReport:(NSData *)data peripheral:(CBPeripheral *)peripheral {
     if (!self.virtualGamepad || data.length < 16) return;
     const uint8_t *b = data.bytes;
     uint32_t buttons = (uint32_t)b[4] | ((uint32_t)b[5] << 8) |
                        ((uint32_t)b[6] << 16) | ((uint32_t)b[7] << 24);
     GCExtendedGamepad *pad = self.virtualGamepad;
-    // Provisional bit assignments; validate against captured Joy-Con 2 reports.
-    [pad.buttonA setValue:(buttons & (1u << 0)) ? 1.0f : 0.0f];
-    [pad.buttonB setValue:(buttons & (1u << 1)) ? 1.0f : 0.0f];
-    [pad.buttonX setValue:(buttons & (1u << 2)) ? 1.0f : 0.0f];
-    [pad.buttonY setValue:(buttons & (1u << 3)) ? 1.0f : 0.0f];
-    [pad.leftShoulder setValue:(buttons & (1u << 4)) ? 1.0f : 0.0f];
-    [pad.rightShoulder setValue:(buttons & (1u << 5)) ? 1.0f : 0.0f];
-    [pad.leftTrigger setValue:(buttons & (1u << 6)) ? 1.0f : 0.0f];
-    [pad.rightTrigger setValue:(buttons & (1u << 7)) ? 1.0f : 0.0f];
-    [pad.leftThumbstickButton setValue:(buttons & (1u << 12)) ? 1.0f : 0.0f];
-    [pad.rightThumbstickButton setValue:(buttons & (1u << 13)) ? 1.0f : 0.0f];
+    NSString *role = self.controllerRoles[peripheral.identifier] ?: @"pro";
+    BOOL isPro = [role isEqualToString:@"pro"];
+    BOOL isLeft = [role isEqualToString:@"left"];
+    // Provisional bit assignments; validate against captured Joy-Con 2 / Pro reports.
+    if (isPro || !isLeft) [pad.buttonA setValue:(buttons & (1u << 0)) ? 1.0f : 0.0f];
+    if (isPro || !isLeft) [pad.buttonB setValue:(buttons & (1u << 1)) ? 1.0f : 0.0f];
+    if (isPro || !isLeft) [pad.buttonX setValue:(buttons & (1u << 2)) ? 1.0f : 0.0f];
+    if (isPro || !isLeft) [pad.buttonY setValue:(buttons & (1u << 3)) ? 1.0f : 0.0f];
+    if (isPro || isLeft) [pad.leftShoulder setValue:(buttons & (1u << 4)) ? 1.0f : 0.0f];
+    if (isPro || !isLeft) [pad.rightShoulder setValue:(buttons & (1u << 5)) ? 1.0f : 0.0f];
+    if (isPro || isLeft) [pad.leftTrigger setValue:(buttons & (1u << 6)) ? 1.0f : 0.0f];
+    if (isPro || !isLeft) [pad.rightTrigger setValue:(buttons & (1u << 7)) ? 1.0f : 0.0f];
+    if (isPro || isLeft) [pad.leftThumbstickButton setValue:(buttons & (1u << 12)) ? 1.0f : 0.0f];
+    if (isPro || !isLeft) [pad.rightThumbstickButton setValue:(buttons & (1u << 13)) ? 1.0f : 0.0f];
     float lx = ((float)((uint16_t)b[10] | ((uint16_t)(b[11] & 0x0F) << 8)) / 4095.0f) * 2.0f - 1.0f;
     float ly = ((float)((uint16_t)(b[11] >> 4) | ((uint16_t)b[12] << 4)) / 4095.0f) * 2.0f - 1.0f;
     float rx = ((float)((uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8)) / 4095.0f) * 2.0f - 1.0f;
     float ry = ((float)((uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4)) / 4095.0f) * 2.0f - 1.0f;
-    [pad.leftThumbstick setValueForXAxis:lx yAxis:ly];
-    [pad.rightThumbstick setValueForXAxis:rx yAxis:ry];
+    if (isPro || isLeft) [pad.leftThumbstick setValueForXAxis:lx yAxis:ly];
+    if (isPro || !isLeft) [pad.rightThumbstick setValueForXAxis:rx yAxis:ry];
     float dx = ((buttons & (1u << 10)) ? -1.0f : 0.0f) + ((buttons & (1u << 11)) ? 1.0f : 0.0f);
     float dy = ((buttons & (1u << 8)) ? 1.0f : 0.0f) - ((buttons & (1u << 9)) ? 1.0f : 0.0f);
-    [pad.dpad setValueForXAxis:dx yAxis:dy];
+    if (isPro || isLeft) [pad.dpad setValueForXAxis:dx yAxis:dy];
+    self.connectionStatus = [NSString stringWithFormat:@"INPUT TEST  •  %@ connected  •  %@ reports: %lu bytes  •  buttons 0x%08X  •  L-stick %.2f, %.2f  •  R-stick %.2f, %.2f", role, peripheral.name ?: @"Controller", (unsigned long)data.length, buttons, lx, ly, rx, ry];
+    [self refreshPairingUI];
 }
 
 - (void)removeVirtualController {
@@ -282,7 +291,7 @@ static void JBInstallGameControllerListHook(void) {
     }
     [self.peripherals removeAllObjects];
     [self.pairingController removeAllDevices];
-    self.connectionStatus = @"Scanning for Joy-Con 2…";
+    self.connectionStatus = @"Scanning for Joy-Con 2 and Pro Controllers…";
     [self refreshPairingUI];
     [self.central stopScan];
     [self.central scanForPeripheralsWithServices:nil options:@{CBCentralManagerScanOptionAllowDuplicatesKey:@NO}];
@@ -290,7 +299,7 @@ static void JBInstallGameControllerListHook(void) {
 - (void)centralManagerDidUpdateState:(CBCentralManager *)central {
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "BLE state=%{public}ld", (long)central.state);
     if (central.state == CBManagerStatePoweredOn) {
-        self.connectionStatus = @"Bluetooth ready. Searching for Joy-Con 2…";
+        self.connectionStatus = @"Bluetooth ready. Searching for Joy-Con 2 and Pro Controllers…";
         [self refreshPairingUI];
         [self refreshScan];
     } else {
@@ -301,7 +310,9 @@ static void JBInstallGameControllerListHook(void) {
 - (BOOL)isJoyConCandidate:(NSString *)name manufacturer:(NSData *)manufacturer {
     BOOL named = [name localizedCaseInsensitiveContainsString:@"Joy-Con 2"] ||
                  [name localizedCaseInsensitiveContainsString:@"Joycon 2"] ||
-                 [name localizedCaseInsensitiveContainsString:@"Joy-Con"];
+                 [name localizedCaseInsensitiveContainsString:@"Joy-Con"] ||
+                 [name localizedCaseInsensitiveContainsString:@"Pro Controller"] ||
+                 [name localizedCaseInsensitiveContainsString:@"Nintendo Switch 2 Pro"];
     const uint8_t prefix[] = {0x01, 0x00, 0x03, 0x7E};
     BOOL advertised = manufacturer.length >= sizeof(prefix) &&
         memcmp(manufacturer.bytes, prefix, sizeof(prefix)) == 0;
@@ -314,6 +325,14 @@ static void JBInstallGameControllerListHook(void) {
     if (![self isJoyConCandidate:name manufacturer:manufacturer]) return;
     self.peripherals[p.identifier] = p;
     p.delegate = self;
+    NSString *lowerName = name.lowercaseString;
+    if ([lowerName containsString:@"pro controller"] || [lowerName containsString:@"switch 2 pro"]) self.controllerRoles[p.identifier] = @"pro";
+    else if ([lowerName containsString:@"(l)"] || [lowerName hasSuffix:@" l"] || [lowerName containsString:@"left"]) self.controllerRoles[p.identifier] = @"left";
+    else if ([lowerName containsString:@"(r)"] || [lowerName hasSuffix:@" r"] || [lowerName containsString:@"right"]) self.controllerRoles[p.identifier] = @"right";
+    else if (![self.controllerRoles[p.identifier] length]) {
+        NSUInteger joyCount = 0; for (NSString *role in self.controllerRoles.allValues) if (![role isEqualToString:@"pro"]) joyCount++;
+        self.controllerRoles[p.identifier] = joyCount == 0 ? @"left" : @"right";
+    }
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Joy-Con candidate %{public}@ RSSI=%{public}@", name, RSSI);
     [self.pairingController showDevice:p];
     if (self.peripherals.count == 1 && !self.connectedPeripheral) {
@@ -330,7 +349,7 @@ static void JBInstallGameControllerListHook(void) {
     [self.central connectPeripheral:p options:nil];
 }
 - (void)centralManager:(CBCentralManager *)central didConnectPeripheral:(CBPeripheral *)p {
-    self.connectedPeripheral = p;
+    if (!self.connectedPeripheral) self.connectedPeripheral = p;
     [self.connecting removeObject:p.identifier];
     NSUInteger player = [self nextAvailablePlayerNumber];
     if (player == 0) {
@@ -359,8 +378,10 @@ static void JBInstallGameControllerListHook(void) {
     os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "BLE connect failed: %{public}@", error.localizedDescription);
 }
 - (void)centralManager:(CBCentralManager *)central didDisconnectPeripheral:(CBPeripheral *)p error:(NSError *)error {
-    [self removeVirtualController];
-    if (self.connectedPeripheral == p) self.connectedPeripheral = nil;
+    [self.latestInputReports removeObjectForKey:p.identifier];
+    [self.controllerRoles removeObjectForKey:p.identifier];
+    if (self.connectedPeripheral == p) self.connectedPeripheral = self.playerAssignments.count > 1 ? self.peripherals.allValues.firstObject : nil;
+    if (self.latestInputReports.count == 0) [self removeVirtualController];
     [self.inputCharacteristics removeObjectForKey:p.identifier];
     [self.commandCharacteristics removeObjectForKey:p.identifier];
     [self.responseCharacteristics removeObjectForKey:p.identifier];
