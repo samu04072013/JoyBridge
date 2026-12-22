@@ -17,6 +17,10 @@
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, CBPeripheral *> *peripherals;
 @property(nonatomic,strong) NSMutableSet<NSUUID *> *connecting;
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, CBCharacteristic *> *inputCharacteristics;
+@property(nonatomic,strong) NSMutableDictionary<NSUUID *, CBCharacteristic *> *commandCharacteristics;
+@property(nonatomic,strong) NSMutableDictionary<NSUUID *, CBCharacteristic *> *responseCharacteristics;
+@property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSNumber *> *playerAssignments;
+@property(nonatomic,strong) NSMutableSet<NSUUID *> *pendingLEDCommands;
 @property(nonatomic,strong) os_log_t logger;
 @property(nonatomic,strong) UIWindow *pairingWindow;
 @property(nonatomic,weak) UIWindow *previousKeyWindow;
@@ -126,6 +130,10 @@
         _peripherals = [NSMutableDictionary dictionary];
         _connecting = [NSMutableSet set];
         _inputCharacteristics = [NSMutableDictionary dictionary];
+        _commandCharacteristics = [NSMutableDictionary dictionary];
+        _responseCharacteristics = [NSMutableDictionary dictionary];
+        _playerAssignments = [NSMutableDictionary dictionary];
+        _pendingLEDCommands = [NSMutableSet set];
         _logger = os_log_create("com.joybridge.livecontainer", "GuestTweak");
         _connectionStatus = @"Bluetooth: starting…";
         os_log_with_type(_logger, OS_LOG_TYPE_DEFAULT, "JoyBridge tweak loaded in guest: %{public}@", NSBundle.mainBundle.bundleIdentifier);
@@ -226,10 +234,25 @@
 - (void)centralManager:(CBCentralManager *)central didConnectPeripheral:(CBPeripheral *)p {
     self.connectedPeripheral = p;
     [self.connecting removeObject:p.identifier];
-    self.connectionStatus = [NSString stringWithFormat:@"Connected: %@. Start the app when ready.", p.name ?: @"Joy-Con 2"];
+    NSUInteger player = [self nextAvailablePlayerNumber];
+    if (player == 0) {
+        self.connectionStatus = @"All eight player slots are occupied.";
+        [self refreshPairingUI];
+        [central cancelPeripheralConnection:p];
+        return;
+    }
+    self.playerAssignments[p.identifier] = @(player);
+    self.connectionStatus = [NSString stringWithFormat:@"Connected. Automatically assigning Player %lu…", (unsigned long)player];
     [self refreshPairingUI];
-    os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Connected %{public}@", p.name);
-    [p discoverServices:nil];
+    os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Connected %{public}@; auto-assigned player %lu", p.name, (unsigned long)player);
+    [p discoverServices:@[[CBUUID UUIDWithString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD0"]]];
+}
+- (NSUInteger)nextAvailablePlayerNumber {
+    NSMutableSet<NSNumber *> *used = [NSMutableSet setWithArray:self.playerAssignments.allValues];
+    for (NSUInteger number = 1; number <= 8; number++) {
+        if (![used containsObject:@(number)]) return number;
+    }
+    return 0;
 }
 - (void)centralManager:(CBCentralManager *)central didFailToConnectPeripheral:(CBPeripheral *)p error:(NSError *)error {
     [self.connecting removeObject:p.identifier];
@@ -240,6 +263,10 @@
 - (void)centralManager:(CBCentralManager *)central didDisconnectPeripheral:(CBPeripheral *)p error:(NSError *)error {
     if (self.connectedPeripheral == p) self.connectedPeripheral = nil;
     [self.inputCharacteristics removeObjectForKey:p.identifier];
+    [self.commandCharacteristics removeObjectForKey:p.identifier];
+    [self.responseCharacteristics removeObjectForKey:p.identifier];
+    [self.pendingLEDCommands removeObject:p.identifier];
+    [self.playerAssignments removeObjectForKey:p.identifier];
     self.connectionStatus = @"Controller disconnected. Scan again to reconnect.";
     [self refreshPairingUI];
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "BLE disconnected: %{public}@", error.localizedDescription);
@@ -252,24 +279,75 @@
     if (error) { os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "Characteristic discovery: %{public}@", error.localizedDescription); return; }
     for (CBCharacteristic *c in s.characteristics) {
         NSString *uuid = c.UUID.UUIDString.uppercaseString;
-        if ([uuid isEqualToString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD2"] ||
-            [uuid isEqualToString:@"CC1BBBB5-7354-4D32-A716-A81CB241A32A"] ||
-            [uuid isEqualToString:@"D5A9E01E-2FFC-4CCA-B20C-8B67142BF442"] ||
-            [uuid isEqualToString:@"C765A961-D9D8-4D36-A20A-5315B111836A"]) {
-            [p setNotifyValue:YES forCharacteristic:c];
-            if ([c.UUID.UUIDString.uppercaseString isEqualToString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD2"])
-                self.inputCharacteristics[p.identifier] = c;
+        if ([uuid isEqualToString:@"649D4AC9-8EB7-4E6C-AF44-1EA54FE5F005"]) {
+            self.commandCharacteristics[p.identifier] = c;
+        } else if ([uuid isEqualToString:@"C765A961-D9D8-4D36-A20A-5315B111836A"]) {
+            self.responseCharacteristics[p.identifier] = c;
+        } else if ([uuid isEqualToString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD2"]) {
+            self.inputCharacteristics[p.identifier] = c;
         }
+    }
+    CBCharacteristic *response = self.responseCharacteristics[p.identifier];
+    if (response) {
+        [p setNotifyValue:YES forCharacteristic:response];
+    } else {
+        self.connectionStatus = @"Connected, but Joy-Con command-response characteristic was not found.";
+        [self refreshPairingUI];
+    }
+}
+- (void)sendPlayerLEDCommandToPeripheral:(CBPeripheral *)p {
+    NSNumber *assigned = self.playerAssignments[p.identifier];
+    CBCharacteristic *command = self.commandCharacteristics[p.identifier];
+    if (!assigned || !command) {
+        self.connectionStatus = @"Connected, but the LED command characteristic is unavailable.";
+        [self refreshPairingUI];
+        return;
+    }
+    static const uint8_t patterns[8] = {0x01,0x03,0x07,0x0F,0x09,0x05,0x0D,0x06};
+    NSUInteger player = assigned.unsignedIntegerValue;
+    uint8_t dataBytes[] = {patterns[player - 1],0x00,0x00,0x00};
+    uint8_t header[] = {0x09,0x91,0x01,0x07,0x00,0x04,0x00,0x00};
+    NSMutableData *payload = [NSMutableData dataWithBytes:header length:sizeof(header)];
+    [payload appendBytes:dataBytes length:sizeof(dataBytes)];
+    [self.pendingLEDCommands addObject:p.identifier];
+    [p writeValue:payload forCharacteristic:command type:CBCharacteristicWriteWithoutResponse];
+    self.connectionStatus = [NSString stringWithFormat:@"Assigning Player %lu indicator…", (unsigned long)player];
+    [self refreshPairingUI];
+    os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Sent player LED pattern 0x%02X for player %lu", patterns[player - 1], (unsigned long)player);
+}
+- (void)peripheral:(CBPeripheral *)p didUpdateNotificationStateForCharacteristic:(CBCharacteristic *)c error:(NSError *)error {
+    if (error) {
+        self.connectionStatus = [NSString stringWithFormat:@"Could not enable Joy-Con notifications: %@", error.localizedDescription];
+        [self refreshPairingUI];
+        os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "Notify setup failed: %{public}@", error.localizedDescription);
+        return;
+    }
+    if ([c.UUID.UUIDString.uppercaseString isEqualToString:@"C765A961-D9D8-4D36-A20A-5315B111836A"] && c.isNotifying) {
+        [self sendPlayerLEDCommandToPeripheral:p];
+    }
+    if ([c.UUID.UUIDString.uppercaseString isEqualToString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD2"] && c.isNotifying) {
+        os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Joy-Con input notifications enabled");
     }
 }
 - (void)peripheral:(CBPeripheral *)p didUpdateValueForCharacteristic:(CBCharacteristic *)c error:(NSError *)error {
     if (error) { os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "Notify error: %{public}@", error.localizedDescription); return; }
     NSData *d = c.value ?: [NSData data];
+    NSString *uuid = c.UUID.UUIDString.uppercaseString;
+    if ([uuid isEqualToString:@"C765A961-D9D8-4D36-A20A-5315B111836A"] && [self.pendingLEDCommands containsObject:p.identifier]) {
+        [self.pendingLEDCommands removeObject:p.identifier];
+        NSNumber *player = self.playerAssignments[p.identifier];
+        self.connectionStatus = [NSString stringWithFormat:@"Player %@ indicator assigned. Start the app when ready.", player ?: @1];
+        [self refreshPairingUI];
+        os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Joy-Con acknowledged player LED assignment: %@", player);
+        CBCharacteristic *input = self.inputCharacteristics[p.identifier];
+        if (input) [p setNotifyValue:YES forCharacteristic:input];
+        return;
+    }
     const unsigned char *b = d.bytes;
     NSMutableString *hex = [NSMutableString string];
     for (NSUInteger i=0; i<d.length; i++) [hex appendFormat:@"%02X ", b[i]];
-    // Transport is live, but these reports are not yet converted into input
-    // events consumed by Minecraft. Do not label BLE reception as gamepad injection.
+    // Input reception is logged; mapping these reports into Minecraft's
+    // GCController input API is a separate feature and is not claimed here.
     os_log_with_type(self.logger, OS_LOG_TYPE_DEBUG, "Joy-Con report (%{public}lu bytes): %{public}@", (unsigned long)d.length, hex);
 }
 @end
