@@ -160,7 +160,6 @@ static void JBInstallGameControllerListHook(void) {
         _playerAssignments = [NSMutableDictionary dictionary];
         _pendingLEDCommands = [NSMutableSet set];
         _logger = os_log_create("com.joybridge.livecontainer", "GuestTweak");
-        [self installVirtualController];
         _connectionStatus = @"Bluetooth: starting…";
         os_log_with_type(_logger, OS_LOG_TYPE_DEFAULT, "JoyBridge tweak loaded in guest: %{public}@", NSBundle.mainBundle.bundleIdentifier);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -415,7 +414,8 @@ static void JBInstallGameControllerListHook(void) {
         [self sendPlayerLEDCommandToPeripheral:p];
     }
     if ([c.UUID.UUIDString.uppercaseString isEqualToString:@"AB7DE9BE-89FE-49AD-828F-118F09DF7FD2"] && c.isNotifying) {
-        os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Joy-Con input notifications enabled");
+        [self installVirtualController];
+        os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Joy-Con input notifications enabled; synthetic gamepad is available to guest");
     }
 }
 - (void)peripheral:(CBPeripheral *)p didUpdateValueForCharacteristic:(CBCharacteristic *)c error:(NSError *)error {
