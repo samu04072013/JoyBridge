@@ -1,31 +1,19 @@
 # JoyBridge LiveContainer tweak (experimental)
 
-This is a first-stage in-process BLE transport probe intended to be imported as
-an app-specific tweak in LiveContainer. It reuses the Joy-Con 2 GATT UUIDs from
-the JoyBridge app and logs discovery, connection, and input notification data.
+This Theos tweak is injected into the selected guest app by LiveContainer. It shows a JoyBridge launch gate inside the guest process, scans for Joy-Con devices, lets the user select/connect a discovered controller, and provides a Start App button that dismisses the gate to reveal the already-running guest app.
 
 ## Build
 
-Build with Theos for arm64:
+    cd LiveContainerTweak
+    make package
 
-```sh
-make package
-```
+The GitHub Actions workflow builds an arm64 package and publishes the JoyBridge.dylib plus Debian package as an artifact. Import the dylib from LiveContainer's Tweaks tab and assign it to the Minecraft Bedrock guest.
 
-The resulting package contains `JoyBridge.dylib`. Import that dylib from
-LiveContainer's Tweaks tab, create an app-specific folder, import the dylib,
-and assign that folder to the Minecraft guest app.
+## Current implementation status
 
-## Current scope and limitation
+- In-process launch/pairing overlay: implemented.
+- BLE discovery, selection, connection and input-notification subscription: implemented as a transport layer.
+- Start App: dismisses the overlay; LiveContainer has already launched the guest process underneath it.
+- Gamepad injection into Minecraft: NOT implemented yet. The received Joy-Con reports are currently logged, not exposed as a GCController and not translated into Minecraft touch or game input events.
 
-This proves whether a tweak loaded inside the guest can independently access
-CoreBluetooth and receive Joy-Con data. It does **not** yet expose a virtual
-`GCController` to the game. Apple's public `GCVirtualController` API is for
-the game itself to create its own on-screen virtual controller; it is not an
-API for a third-party tweak to register an arbitrary physical BLE controller
-as a system controller.
-
-Minecraft Bedrock may use GameController, Unity input internals, or another
-input path depending on version. A game-specific input adapter must be
-implemented and verified before claiming gameplay support. No private API or
-system-wide controller injection is attempted in this first stage.
+A tweak loaded inside one app cannot make iOS register a system-wide physical controller merely by receiving BLE notifications. Minecraft-specific input delivery needs its own adapter and device testing. A successful build or BLE connection must not be treated as proof of playable controller support.
