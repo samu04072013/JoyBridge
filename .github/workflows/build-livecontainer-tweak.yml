@@ -10,11 +10,55 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Theos
-        uses: beerpiss/theos-action@v1
+
+      - name: Cache Theos and iPhoneOS SDK
+        id: theos-cache
+        uses: actions/cache@v4
+        with:
+          path: theos
+          key: theos-linux-iphoneos-sdk-v1
+
+      - name: Install Linux build dependencies
+        if: steps.theos-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang lld libplist-utils libplist-dev dpkg-dev fakeroot perl make git curl wget xz-utils
+
+      - name: Install Theos and iPhoneOS SDK
+        if: steps.theos-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export THEOS="$GITHUB_WORKSPACE/theos"
+          mkdir -p "$THEOS/toolchain" "$THEOS/sdks"
+          git clone --recursive https://github.com/theos/theos "$THEOS"
+
+          # Linux-compatible Clang/Swift toolchain used by Theos.
+          wget -q https://github.com/kabiroberai/swift-toolchain-linux/releases/download/v2.3.0/swift-5.8-ubuntu22.04.tar.xz -O /tmp/swift-toolchain.tar.xz
+          tar -xf /tmp/swift-toolchain.tar.xz -C "$THEOS/toolchain"
+
+          # Install SDKs using absolute paths. The previous action failed because
+          # it changed directory into theos/sdks, then reused a relative THEOS path.
+          wget -q https://github.com/theos/sdks/archive/refs/heads/master.tar.gz -O /tmp/theos-sdks.tar.gz
+          mkdir -p /tmp/theos-sdks
+          tar -xzf /tmp/theos-sdks.tar.gz -C /tmp/theos-sdks
+          find /tmp/theos-sdks -mindepth 2 -maxdepth 2 -type d -name '*.sdk' -print -exec cp -a {} "$THEOS/sdks/" \;
+          test -n "$(find "$THEOS/sdks" -maxdepth 1 -type d -name '*.sdk' -print -quit)"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+
+      - name: Set Theos environment
+        if: steps.theos-cache.outputs.cache-hit == 'true'
+        run: echo "THEOS=$GITHUB_WORKSPACE/theos" >> "$GITHUB_ENV"
+
+      - name: Verify toolchain and SDK
+        run: |
+          test -x "$THEOS/toolchain/linux/iphone/bin/clang" || find "$THEOS/toolchain" -maxdepth 5 -type f -name clang -print
+          find "$THEOS/sdks" -maxdepth 1 -type d -name '*.sdk' -print
+          test -d "$THEOS/sdks"
+
       - name: Build tweak package
         working-directory: LiveContainerTweak
         run: |
@@ -24,6 +68,7 @@ jobs:
           cp packages/*.deb output/
           find .theos -type f -name 'JoyBridge.dylib' -exec cp {} output/ \;
           test -s output/JoyBridge.dylib
+
       - uses: actions/upload-artifact@v4
         with:
           name: JoyBridge-LiveContainer-Tweak
