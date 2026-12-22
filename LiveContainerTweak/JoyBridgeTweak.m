@@ -319,7 +319,7 @@ static void JBInstallGameControllerListHook(void) {
         row.contentEdgeInsets = UIEdgeInsetsMake(9, 12, 9, 12);
         [row addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
             UIAlertController *picker = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Map %@", source] message:@"Choose the output button" preferredStyle:UIAlertControllerStyleActionSheet];
-            NSArray *targets = @[@"A",@"B",@"X",@"Y",@"L",@"R",@"ZL",@"ZR",@"Minus",@"Plus",@"Home",@"Capture",@"Up",@"Down",@"Left",@"Right",@"Unmapped"];
+            NSArray *targets = @[@"A",@"B",@"X",@"Y",@"L",@"R",@"ZL",@"ZR",@"Minus",@"Plus",@"Home",@"Capture",@"Unmapped"];
             for (NSString *choice in targets) {
                 [picker addAction:[UIAlertAction actionWithTitle:choice style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
                     [self.bridge setMapping:choice forSource:source];
@@ -409,6 +409,7 @@ static void JBInstallGameControllerListHook(void) {
     [[NSUserDefaults standardUserDefaults] setObject:target forKey:[@"JoyBridge.Remap." stringByAppendingString:source]];
 }
 - (void)setMappedButton:(NSString *)source pressed:(BOOL)pressed {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self.pairingController.testerView setButton:source pressed:pressed]; });
     if (!self.virtualController) return;
     NSString *target = [self mappingForSource:source];
     NSDictionary *elements = @{@"A":GCInputButtonA,@"B":GCInputButtonB,@"X":GCInputButtonX,@"Y":GCInputButtonY,
@@ -417,7 +418,6 @@ static void JBInstallGameControllerListHook(void) {
     NSString *element = elements[target];
     if ([target isEqualToString:@"Unmapped"] || !element) return;
     [self.virtualController setValue:pressed ? 1.0 : 0.0 forButtonElement:element];
-    dispatch_async(dispatch_get_main_queue(), ^{ [self.pairingController.testerView setButton:source pressed:pressed]; });
 }
 - (void)updateVirtualControllerFromReport:(NSData *)data peripheral:(CBPeripheral *)peripheral {
     if (data.length < 16) return;
