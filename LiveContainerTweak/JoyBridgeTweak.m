@@ -31,11 +31,24 @@ static void JBInstallGameControllerListHook(void) {
     });
 }
 
+@interface JBInputTesterView : UIView
+@property(nonatomic,strong) NSMutableDictionary<NSString *, UILabel *> *buttonIndicators;
+@property(nonatomic,strong) UIView *leftStick;
+@property(nonatomic,strong) UIView *rightStick;
+@property(nonatomic,strong) UIView *leftDot;
+@property(nonatomic,strong) UIView *rightDot;
+- (void)setButton:(NSString *)name pressed:(BOOL)pressed;
+- (void)setLeftX:(CGFloat)lx y:(CGFloat)ly rightX:(CGFloat)rx y:(CGFloat)ry;
+@end
+
 @interface JBPairingViewController : UIViewController
 @property(nonatomic,weak) JBGuestController *bridge;
 @property(nonatomic,strong) UILabel *statusLabel;
 @property(nonatomic,strong) UIStackView *deviceStack;
 @property(nonatomic,strong) UIScrollView *deviceScrollView;
+@property(nonatomic,strong) JBInputTesterView *testerView;
+@property(nonatomic,strong) UIStackView *remapStack;
+- (void)refreshRemapper;
 @end
 
 @interface JBGuestController : NSObject <CBCentralManagerDelegate, CBPeripheralDelegate>
@@ -49,7 +62,7 @@ static void JBInstallGameControllerListHook(void) {
 @property(nonatomic,strong) NSMutableSet<NSUUID *> *pendingLEDCommands;
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSString *> *controllerRoles;
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSData *> *latestInputReports;
-@property(nonatomic,strong) GCController *virtualController;
+@property(nonatomic,strong) GCVirtualController *virtualController;
 @property(nonatomic,strong) GCExtendedGamepad *virtualGamepad;
 @property(nonatomic,strong) os_log_t logger;
 @property(nonatomic,strong) UIWindow *pairingWindow;
@@ -64,7 +77,92 @@ static void JBInstallGameControllerListHook(void) {
 - (void)refreshPairingUI;
 - (void)installVirtualController;
 - (void)updateVirtualControllerFromReport:(NSData *)data peripheral:(CBPeripheral *)peripheral;
-- (void)removeVirtualController;
+- (void)removeVirtualController;\n- (void)setMappedButton:(NSString *)source pressed:(BOOL)pressed;\n- (NSString *)mappingForSource:(NSString *)source;\n- (void)setMapping:(NSString *)target forSource:(NSString *)source;
+@end
+
+@implementation JBInputTesterView
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor colorWithWhite:1 alpha:0.045];
+        self.layer.cornerRadius = 14;
+        self.buttonIndicators = [NSMutableDictionary dictionary];
+        NSArray *names = @[@"A",@"B",@"X",@"Y",@"L",@"R",@"ZL",@"ZR",@"−",@"＋",@"HOME",@"CAP",@"↑",@"↓",@"←",@"→"];
+        UIStackView *grid = [UIStackView new];
+        grid.axis = UILayoutConstraintAxisVertical; grid.spacing = 7;
+        grid.translatesAutoresizingMaskIntoConstraints = NO;
+        for (NSUInteger row = 0; row < 4; row++) {
+            UIStackView *line = [UIStackView new];
+            line.axis = UILayoutConstraintAxisHorizontal; line.spacing = 7;
+            for (NSUInteger col = 0; col < 4; col++) {
+                NSString *name = names[row * 4 + col];
+                UILabel *indicator = [UILabel new];
+                indicator.text = name; indicator.textAlignment = NSTextAlignmentCenter;
+                indicator.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+                indicator.textColor = UIColor.whiteColor;
+                indicator.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+                indicator.layer.cornerRadius = 9; indicator.layer.masksToBounds = YES;
+                [line addArrangedSubview:indicator];
+                self.buttonIndicators[name] = indicator;
+            }
+            [grid addArrangedSubview:line];
+        }
+        UILabel *sticksTitle = [UILabel new];
+        sticksTitle.text = @"STICKS"; sticksTitle.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+        sticksTitle.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
+        UIStackView *sticks = [UIStackView new];
+        sticks.axis = UILayoutConstraintAxisHorizontal; sticks.distribution = UIStackViewDistributionEqualSpacing;
+        self.leftStick = [self stickPadWithDot:&_leftDot];
+        self.rightStick = [self stickPadWithDot:&_rightDot];
+        [sticks addArrangedSubview:self.leftStick]; [sticks addArrangedSubview:self.rightStick];
+        UIStackView *layout = [[UIStackView alloc] initWithArrangedSubviews:@[grid, sticksTitle, sticks]];
+        layout.axis = UILayoutConstraintAxisVertical; layout.spacing = 12;
+        layout.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:layout];
+        [NSLayoutConstraint activateConstraints:@[
+            [layout.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
+            [layout.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+            [layout.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
+            [layout.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-12],
+            [grid.heightAnchor constraintEqualToConstant:112]
+        ]];
+    }
+    return self;
+}
+- (UIView *)stickPadWithDot:(UIView **)dotOut {
+    UIView *pad = [UIView new];
+    pad.translatesAutoresizingMaskIntoConstraints = NO;
+    pad.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+    pad.layer.cornerRadius = 43; pad.layer.borderWidth = 1;
+    pad.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.22].CGColor;
+    UIView *dot = [UIView new];
+    dot.backgroundColor = [UIColor colorWithRed:0.25 green:0.72 blue:1 alpha:1];
+    dot.layer.cornerRadius = 9; dot.translatesAutoresizingMaskIntoConstraints = NO;
+    [pad addSubview:dot]; *dotOut = dot;
+    [NSLayoutConstraint activateConstraints:@[
+        [pad.widthAnchor constraintEqualToConstant:86], [pad.heightAnchor constraintEqualToConstant:86],
+        [dot.widthAnchor constraintEqualToConstant:18], [dot.heightAnchor constraintEqualToConstant:18],
+        [dot.centerXAnchor constraintEqualToAnchor:pad.centerXAnchor],
+        [dot.centerYAnchor constraintEqualToAnchor:pad.centerYAnchor]
+    ]];
+    return pad;
+}
+- (void)setButton:(NSString *)name pressed:(BOOL)pressed {
+    UILabel *label = self.buttonIndicators[name];
+    if (!label) return;
+    label.backgroundColor = pressed ? [UIColor colorWithRed:0.10 green:0.68 blue:0.34 alpha:1] : [UIColor colorWithWhite:1 alpha:0.12];
+}
+- (void)moveDot:(UIView *)dot inPad:(UIView *)pad x:(CGFloat)x y:(CGFloat)y {
+    CGFloat radius = 27;
+    dot.center = CGPointMake(pad.bounds.size.width/2 + MAX(-1,MIN(1,x))*radius,
+                             pad.bounds.size.height/2 - MAX(-1,MIN(1,y))*radius);
+}
+- (void)setLeftX:(CGFloat)lx y:(CGFloat)ly rightX:(CGFloat)rx y:(CGFloat)ry {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self layoutIfNeeded];
+        [self moveDot:self.leftDot inPad:self.leftStick x:lx y:ly];
+        [self moveDot:self.rightDot inPad:self.rightStick x:rx y:ry];
+    });
+}
 @end
 
 @implementation JBPairingViewController
@@ -89,6 +187,20 @@ static void JBInstallGameControllerListHook(void) {
     self.statusLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
     self.statusLabel.textColor = [UIColor colorWithRed:0.55 green:0.82 blue:1 alpha:1];
     self.statusLabel.numberOfLines = 0;
+
+    UILabel *testerTitle = [UILabel new];
+    testerTitle.text = @"LIVE INPUT TESTER";
+    testerTitle.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    testerTitle.textColor = [UIColor colorWithWhite:0.65 alpha:1];
+    self.testerView = [[JBInputTesterView alloc] initWithFrame:CGRectZero];
+
+    UILabel *remapTitle = [UILabel new];
+    remapTitle.text = @"BUTTON REMAPPER";
+    remapTitle.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    remapTitle.textColor = [UIColor colorWithWhite:0.65 alpha:1];
+    self.remapStack = [UIStackView new];
+    self.remapStack.axis = UILayoutConstraintAxisVertical;
+    self.remapStack.spacing = 6;
 
     UILabel *devicesTitle = [UILabel new];
     devicesTitle.text = @"AVAILABLE CONTROLLERS";
@@ -126,7 +238,7 @@ static void JBInstallGameControllerListHook(void) {
     [self.deviceScrollView addSubview:self.deviceStack];
     self.deviceStack.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[title, subtitle, self.statusLabel, devicesTitle, self.deviceScrollView, scan, start]];
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[title, subtitle, self.statusLabel, testerTitle, self.testerView, remapTitle, self.remapStack, devicesTitle, self.deviceScrollView, scan, start]];
     content.axis = UILayoutConstraintAxisVertical;
     content.spacing = 18;
     content.translatesAutoresizingMaskIntoConstraints = NO;
@@ -150,7 +262,7 @@ static void JBInstallGameControllerListHook(void) {
         [content.topAnchor constraintEqualToAnchor:pageScroll.contentLayoutGuide.topAnchor constant:24],
         [content.bottomAnchor constraintEqualToAnchor:pageScroll.contentLayoutGuide.bottomAnchor constant:-24],
         [content.widthAnchor constraintEqualToAnchor:pageScroll.frameLayoutGuide.widthAnchor constant:-56],
-        [self.deviceScrollView.heightAnchor constraintEqualToConstant:220],
+        [self.testerView.heightAnchor constraintEqualToConstant:270],\n        [self.deviceScrollView.heightAnchor constraintEqualToConstant:220],
         [self.deviceStack.leadingAnchor constraintEqualToAnchor:self.deviceScrollView.contentLayoutGuide.leadingAnchor constant:10],
         [self.deviceStack.trailingAnchor constraintEqualToAnchor:self.deviceScrollView.contentLayoutGuide.trailingAnchor constant:-10],
         [self.deviceStack.topAnchor constraintEqualToAnchor:self.deviceScrollView.contentLayoutGuide.topAnchor constant:10],
@@ -193,6 +305,35 @@ static void JBInstallGameControllerListHook(void) {
     button.layer.cornerRadius = 10;
     button.contentEdgeInsets = UIEdgeInsetsMake(14, 14, 14, 14);
 }
+- (void)refreshRemapper {
+    for (UIView *view in self.remapStack.arrangedSubviews) { [self.remapStack removeArrangedSubview:view]; [view removeFromSuperview]; }
+    NSArray *sources = @[@"A",@"B",@"X",@"Y",@"L",@"R",@"ZL",@"ZR",@"Minus",@"Plus",@"Home",@"Capture",@"Up",@"Down",@"Left",@"Right"];
+    for (NSString *source in sources) {
+        UIButton *row = [UIButton buttonWithType:UIButtonTypeSystem];
+        NSString *target = [self.bridge mappingForSource:source] ?: source;
+        [row setTitle:[NSString stringWithFormat:@"%@  →  %@", source, target] forState:UIControlStateNormal];
+        [row setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        row.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        row.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+        row.layer.cornerRadius = 8;
+        row.contentEdgeInsets = UIEdgeInsetsMake(9, 12, 9, 12);
+        [row addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+            UIAlertController *picker = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Map %@", source] message:@"Choose the output button" preferredStyle:UIAlertControllerStyleActionSheet];
+            NSArray *targets = @[@"A",@"B",@"X",@"Y",@"L",@"R",@"ZL",@"ZR",@"Minus",@"Plus",@"Home",@"Capture",@"Up",@"Down",@"Left",@"Right",@"Unmapped"];
+            for (NSString *choice in targets) {
+                [picker addAction:[UIAlertAction actionWithTitle:choice style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    [self.bridge setMapping:choice forSource:source];
+                    [self refreshRemapper];
+                }]];
+            }
+            [picker addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+            picker.popoverPresentationController.sourceView = row;
+            picker.popoverPresentationController.sourceRect = row.bounds;
+            [self presentViewController:picker animated:YES completion:nil];
+        }] forControlEvents:UIControlEventTouchUpInside];
+        [self.remapStack addArrangedSubview:row];
+    }
+}
 - (void)removeAllDevices {
     for (UIView *view in self.deviceStack.arrangedSubviews) {
         [self.deviceStack removeArrangedSubview:view];
@@ -225,75 +366,104 @@ static void JBInstallGameControllerListHook(void) {
 }
 - (void)installVirtualController {
     if (self.virtualController) return;
-    JBInstallGameControllerListHook();
-    if (@available(iOS 13.0, *)) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-        GCController *snapshot = [GCController controllerWithExtendedGamepad];
-#pragma clang diagnostic pop
-        if (!snapshot || !snapshot.extendedGamepad) {
-            os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "Could not create extended-gamepad snapshot");
-            return;
-        }
-        NSUInteger assignedPlayer = self.connectedPeripheral ? [self.playerAssignments[self.connectedPeripheral.identifier] unsignedIntegerValue] : 1;
-        if (assignedPlayer < 1 || assignedPlayer > 8) assignedPlayer = 1;
-        snapshot.playerIndex = (GCControllerPlayerIndex)(assignedPlayer - 1);
-        self.virtualController = snapshot;
-        self.virtualGamepad = snapshot.extendedGamepad;
-        os_unfair_lock_lock(&JBInjectedControllerLock);
-        JBInjectedController = snapshot;
-        os_unfair_lock_unlock(&JBInjectedControllerLock);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [[NSNotificationCenter defaultCenter] postNotificationName:GCControllerDidConnectNotification object:snapshot];
-        });
-        os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "Installed synthetic extended-gamepad snapshot in GCController.controllers");
+    if (@available(iOS 15.0, *)) {
+        GCVirtualControllerConfiguration *configuration = [GCVirtualControllerConfiguration new];
+        configuration.elements = [NSSet setWithArray:@[
+            GCInputButtonA, GCInputButtonB, GCInputButtonX, GCInputButtonY,
+            GCInputLeftShoulder, GCInputRightShoulder, GCInputLeftTrigger, GCInputRightTrigger,
+            GCInputButtonMenu, GCInputButtonOptions, GCInputLeftThumbstick, GCInputRightThumbstick
+        ]];
+        configuration.hidden = YES;
+        self.virtualController = [[GCVirtualController alloc] initWithConfiguration:configuration];
+        [self.virtualController connectWithReplyHandler:^(NSError *error) {
+            if (error || !self.virtualController.controller) {
+                os_log_with_type(self.logger, OS_LOG_TYPE_ERROR, "GCVirtualController connect failed: %{public}@", error.localizedDescription);
+                self.connectionStatus = [NSString stringWithFormat:@"Virtual gamepad unavailable: %@", error.localizedDescription ?: @"unknown error"];
+                [self refreshPairingUI];
+                return;
+            }
+            GCController *controller = self.virtualController.controller;
+            NSUInteger player = self.connectedPeripheral ? [self.playerAssignments[self.connectedPeripheral.identifier] unsignedIntegerValue] : 1;
+            if (player < 1 || player > 8) player = 1;
+            controller.playerIndex = (GCControllerPlayerIndex)(player - 1);
+            self.virtualGamepad = controller.extendedGamepad;
+            JBInstallGameControllerListHook();
+            os_unfair_lock_lock(&JBInjectedControllerLock);
+            JBInjectedController = controller;
+            os_unfair_lock_unlock(&JBInjectedControllerLock);
+            [[NSNotificationCenter defaultCenter] postNotificationName:GCControllerDidConnectNotification object:controller];
+            self.connectionStatus = @"Virtual gamepad connected. Press buttons to test input.";
+            [self refreshPairingUI];
+        }];
+    } else {
+        self.connectionStatus = @"Virtual gamepad requires iOS 15 or later.";
+        [self refreshPairingUI];
     }
 }
 
+- (NSString *)mappingForSource:(NSString *)source {
+    NSDictionary *defaults = @{@"A":@"A",@"B":@"B",@"X":@"X",@"Y":@"Y",@"L":@"L",@"R":@"R",@"ZL":@"ZL",@"ZR":@"ZR",@"Minus":@"Minus",@"Plus":@"Plus",@"Home":@"Home",@"Capture":@"Capture",@"Up":@"Up",@"Down":@"Down",@"Left":@"Left",@"Right":@"Right"};
+    return [[NSUserDefaults standardUserDefaults] stringForKey:[@"JoyBridge.Remap." stringByAppendingString:source]] ?: defaults[source] ?: source;
+}
+- (void)setMapping:(NSString *)target forSource:(NSString *)source {
+    [[NSUserDefaults standardUserDefaults] setObject:target forKey:[@"JoyBridge.Remap." stringByAppendingString:source]];
+}
+- (void)setMappedButton:(NSString *)source pressed:(BOOL)pressed {
+    if (!self.virtualController) return;
+    NSString *target = [self mappingForSource:source];
+    NSDictionary *elements = @{@"A":GCInputButtonA,@"B":GCInputButtonB,@"X":GCInputButtonX,@"Y":GCInputButtonY,
+        @"L":GCInputLeftShoulder,@"R":GCInputRightShoulder,@"ZL":GCInputLeftTrigger,@"ZR":GCInputRightTrigger,
+        @"Minus":GCInputButtonOptions,@"Plus":GCInputButtonMenu,@"Home":GCInputButtonMenu,@"Capture":GCInputButtonOptions};
+    NSString *element = elements[target];
+    if ([target isEqualToString:@"Unmapped"] || !element) return;
+    [self.virtualController setValue:pressed ? 1.0 : 0.0 forButtonElement:element];
+    dispatch_async(dispatch_get_main_queue(), ^{ [self.pairingController.testerView setButton:source pressed:pressed]; });
+}
 - (void)updateVirtualControllerFromReport:(NSData *)data peripheral:(CBPeripheral *)peripheral {
-    if (!self.virtualGamepad || data.length < 16) return;
+    if (data.length < 16) return;
     const uint8_t *b = data.bytes;
-    uint32_t buttons = (uint32_t)b[4] | ((uint32_t)b[5] << 8) |
-                       ((uint32_t)b[6] << 16) | ((uint32_t)b[7] << 24);
-    GCExtendedGamepad *pad = self.virtualGamepad;
-    NSString *role = self.controllerRoles[peripheral.identifier] ?: @"pro";
+    // Switch 2 common input report 0x05: buttons are four bytes at offset 4;
+    // axes are packed 12-bit values beginning at offset 10.
+    uint8_t b0=b[4], b1=b[5], b2=b[6], b3=b[7];
+    NSString *role = self.controllerRoles[peripheral.identifier] ?: @"unknown";
     BOOL isPro = [role isEqualToString:@"pro"];
     BOOL isLeft = [role isEqualToString:@"left"];
-    // Provisional bit assignments; validate against captured Joy-Con 2 / Pro reports.
-    if (isPro || !isLeft) [pad.buttonA setValue:(buttons & (1u << 0)) ? 1.0f : 0.0f];
-    if (isPro || !isLeft) [pad.buttonB setValue:(buttons & (1u << 1)) ? 1.0f : 0.0f];
-    if (isPro || !isLeft) [pad.buttonX setValue:(buttons & (1u << 2)) ? 1.0f : 0.0f];
-    if (isPro || !isLeft) [pad.buttonY setValue:(buttons & (1u << 3)) ? 1.0f : 0.0f];
-    if (isPro || isLeft) [pad.leftShoulder setValue:(buttons & (1u << 4)) ? 1.0f : 0.0f];
-    if (isPro || !isLeft) [pad.rightShoulder setValue:(buttons & (1u << 5)) ? 1.0f : 0.0f];
-    if (isPro || isLeft) [pad.leftTrigger setValue:(buttons & (1u << 6)) ? 1.0f : 0.0f];
-    if (isPro || !isLeft) [pad.rightTrigger setValue:(buttons & (1u << 7)) ? 1.0f : 0.0f];
-    if (isPro || isLeft) [pad.leftThumbstickButton setValue:(buttons & (1u << 12)) ? 1.0f : 0.0f];
-    if (isPro || !isLeft) [pad.rightThumbstickButton setValue:(buttons & (1u << 13)) ? 1.0f : 0.0f];
+    BOOL isRight = [role isEqualToString:@"right"];
+    if (!self.virtualController) [self installVirtualController];
+    NSArray *sources = @[
+        @[@"ZR",@(b0 & 0x80)],@[@"R",@(b0 & 0x40)],@[@"A",@(b0 & 0x08)],@[@"B",@(b0 & 0x04)],@[@"X",@(b0 & 0x02)],@[@"Y",@(b0 & 0x01)],
+        @[@"Minus",@(b1 & 0x01)],@[@"Plus",@(b1 & 0x02)],@[@"Home",@(b1 & 0x10)],@[@"Capture",@(b1 & 0x20)],
+        @[@"ZL",@(b2 & 0x80)],@[@"L",@(b2 & 0x40)],@[@"Left",@(b2 & 0x08)],@[@"Right",@(b2 & 0x04)],@[@"Up",@(b2 & 0x02)],@[@"Down",@(b2 & 0x01)]
+    ];
+    for (NSArray *entry in sources) {
+        NSString *source=entry[0]; BOOL pressed=[entry[1] boolValue];
+        BOOL belongsToLeft = [@[@"ZL",@"L",@"Minus",@"Left",@"Right",@"Up",@"Down"] containsObject:source];
+        BOOL belongsToRight = [@[@"ZR",@"R",@"A",@"B",@"X",@"Y",@"Plus",@"Home",@"Capture"] containsObject:source];
+        if (isPro || (isLeft && belongsToLeft) || (isRight && belongsToRight) || (!isLeft && !isRight && !isPro)) [self setMappedButton:source pressed:pressed];
+    }
     float lx = ((float)((uint16_t)b[10] | ((uint16_t)(b[11] & 0x0F) << 8)) / 4095.0f) * 2.0f - 1.0f;
     float ly = ((float)((uint16_t)(b[11] >> 4) | ((uint16_t)b[12] << 4)) / 4095.0f) * 2.0f - 1.0f;
     float rx = ((float)((uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8)) / 4095.0f) * 2.0f - 1.0f;
     float ry = ((float)((uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4)) / 4095.0f) * 2.0f - 1.0f;
-    if (isPro || isLeft) [pad.leftThumbstick setValueForXAxis:lx yAxis:ly];
-    if (isPro || !isLeft) [pad.rightThumbstick setValueForXAxis:rx yAxis:ry];
-    float dx = ((buttons & (1u << 10)) ? -1.0f : 0.0f) + ((buttons & (1u << 11)) ? 1.0f : 0.0f);
-    float dy = ((buttons & (1u << 8)) ? 1.0f : 0.0f) - ((buttons & (1u << 9)) ? 1.0f : 0.0f);
-    if (isPro || isLeft) [pad.dpad setValueForXAxis:dx yAxis:dy];
-    self.connectionStatus = [NSString stringWithFormat:@"INPUT TEST  •  %@ connected  •  %@ reports: %lu bytes  •  buttons 0x%08X  •  L-stick %.2f, %.2f  •  R-stick %.2f, %.2f", role, peripheral.name ?: @"Controller", (unsigned long)data.length, buttons, lx, ly, rx, ry];
+    if (self.virtualController) {
+        if (isPro || isLeft) [self.virtualController setPosition:CGPointMake(lx,ly) forDirectionPadElement:GCInputLeftThumbstick];
+        if (isPro || isRight) [self.virtualController setPosition:CGPointMake(rx,ry) forDirectionPadElement:GCInputRightThumbstick];
+    }
+    [self.pairingController.testerView setLeftX:lx y:ly rightX:rx y:ry];
+    self.connectionStatus = [NSString stringWithFormat:@"INPUT TEST  •  %@  •  %@  •  %lu-byte report  •  L %.2f, %.2f  R %.2f, %.2f", role, peripheral.name ?: @"Joy-Con 2", (unsigned long)data.length, lx, ly, rx, ry];
     [self refreshPairingUI];
 }
 
 - (void)removeVirtualController {
-    GCController *snapshot = self.virtualController;
-    if (!snapshot) return;
+    if (!self.virtualController) return;
+    GCController *controller = self.virtualController.controller;
     os_unfair_lock_lock(&JBInjectedControllerLock);
-    if (JBInjectedController == snapshot) JBInjectedController = nil;
+    if (JBInjectedController == controller) JBInjectedController = nil;
     os_unfair_lock_unlock(&JBInjectedControllerLock);
+    [self.virtualController disconnect];
     self.virtualController = nil;
     self.virtualGamepad = nil;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:GCControllerDidDisconnectNotification object:snapshot];
-    });
+    if (controller) [[NSNotificationCenter defaultCenter] postNotificationName:GCControllerDidDisconnectNotification object:controller];
 }
 
 - (void)applyInterfaceOrientation:(UIInterfaceOrientation)orientation {
