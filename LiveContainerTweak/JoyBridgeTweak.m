@@ -49,6 +49,7 @@ static void JBInstallGameControllerListHook(void) {
 @property(nonatomic,strong) JBInputTesterView *testerView;
 @property(nonatomic,strong) UIStackView *remapStack;
 - (void)refreshRemapper;
+- (void)calibratePressed;
 @end
 
 @interface JBGuestController : NSObject <CBCentralManagerDelegate, CBPeripheralDelegate>
@@ -63,6 +64,8 @@ static void JBInstallGameControllerListHook(void) {
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSString *> *controllerRoles;
 @property(nonatomic,strong) NSMutableDictionary<NSUUID *, NSData *> *latestInputReports;
 @property(nonatomic,strong) NSMutableSet<NSString *> *mappedDirections;
+@property(nonatomic,strong) NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *stickCalibrationSamples;
+@property(nonatomic,assign) BOOL calibratingSticks;
 @property(nonatomic,assign) CGFloat currentLeftX;
 @property(nonatomic,assign) CGFloat currentLeftY;
 @property(nonatomic,assign) CGFloat currentRightX;
@@ -86,6 +89,7 @@ static void JBInstallGameControllerListHook(void) {
 - (void)setMappedButton:(NSString *)source pressed:(BOOL)pressed;
 - (NSString *)mappingForSource:(NSString *)source;
 - (void)setMapping:(NSString *)target forSource:(NSString *)source;
+- (void)startStickCalibration;
 @end
 
 @implementation JBInputTesterView
@@ -228,6 +232,15 @@ static void JBInstallGameControllerListHook(void) {
     scan.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
     [scan addTarget:self action:@selector(scanPressed) forControlEvents:UIControlEventTouchUpInside];
 
+    UIButton *calibrate = [UIButton buttonWithType:UIButtonTypeSystem];
+    [calibrate setTitle:@"CALIBRATE STICKS" forState:UIControlStateNormal];
+    calibrate.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+    [calibrate setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    calibrate.backgroundColor = [UIColor colorWithWhite:1 alpha:0.13];
+    calibrate.layer.cornerRadius = 12;
+    calibrate.contentEdgeInsets = UIEdgeInsetsMake(13, 22, 13, 22);
+    [calibrate addTarget:self action:@selector(calibratePressed) forControlEvents:UIControlEventTouchUpInside];
+
     UIButton *start = [UIButton buttonWithType:UIButtonTypeSystem];
     [start setTitle:@"START APP" forState:UIControlStateNormal];
     start.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
@@ -249,7 +262,7 @@ static void JBInstallGameControllerListHook(void) {
     [self.deviceScrollView addSubview:self.deviceStack];
     self.deviceStack.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[title, subtitle, self.statusLabel, testerTitle, self.testerView, remapTitle, self.remapStack, devicesTitle, self.deviceScrollView, scan, start]];
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[title, subtitle, self.statusLabel, calibrate, testerTitle, self.testerView, remapTitle, self.remapStack, devicesTitle, self.deviceScrollView, scan, start]];
     content.axis = UILayoutConstraintAxisVertical;
     content.spacing = 18;
     content.translatesAutoresizingMaskIntoConstraints = NO;
@@ -283,6 +296,7 @@ static void JBInstallGameControllerListHook(void) {
     ]];
 }
 - (void)scanPressed { [self.bridge refreshScan]; }
+- (void)calibratePressed { [self.bridge startStickCalibration]; }
 - (void)startPressed { [self.bridge startGame]; }
 - (void)showDevice:(CBPeripheral *)peripheral advertisedName:(NSString *)advertisedName manufacturer:(NSData *)manufacturer {
     NSString *name = advertisedName.length ? advertisedName : (peripheral.name.length ? peripheral.name : nil);
@@ -367,6 +381,7 @@ static void JBInstallGameControllerListHook(void) {
         _controllerRoles = [NSMutableDictionary dictionary];
         _latestInputReports = [NSMutableDictionary dictionary];
         _mappedDirections = [NSMutableSet set];
+        _stickCalibrationSamples = [NSMutableDictionary dictionary];
         _logger = os_log_create("com.joybridge.livecontainer", "GuestTweak");
         _connectionStatus = @"Bluetooth: starting…";
         os_log_with_type(_logger, OS_LOG_TYPE_DEFAULT, "JoyBridge tweak loaded in guest: %{public}@", NSBundle.mainBundle.bundleIdentifier);
@@ -415,6 +430,10 @@ static void JBInstallGameControllerListHook(void) {
     GCExtendedGamepad *pad = self.virtualGamepad;
     if (!pad) return;
     NSString *target = [self mappingForSource:source];
+    // Forward the system/menu pair explicitly; do not depend on a dictionary
+    // lookup whose optional GameController elements vary across iOS versions.
+    if ([target isEqualToString:@"Minus"]) { [pad.buttonOptions setValue:pressed ? 1.0f : 0.0f]; return; }
+    if ([target isEqualToString:@"Plus"]) { [pad.buttonMenu setValue:pressed ? 1.0f : 0.0f]; return; }
     if ([target isEqualToString:@"Capture"]) {
         [pad.leftThumbstickButton setValue:pressed ? 1.0f : 0.0f];
         return;
@@ -464,6 +483,14 @@ static void JBInstallGameControllerListHook(void) {
         BOOL pressed=[entry[1] boolValue];
         [self setMappedButton:source pressed:pressed];
     }
+    if (self.calibratingSticks) {
+        void (^sample)(NSString *, uint16_t) = ^(NSString *key, uint16_t value) {
+            NSMutableArray<NSNumber *> *values = self.stickCalibrationSamples[key];
+            if (values && values.count < 120) [values addObject:@(value)];
+        };
+        if (isPro || isLeft) { sample(@"leftX", rawLX); sample(@"leftY", rawLY); }
+        if (isPro || isRight) { sample(@"rightX", rawRX); sample(@"rightY", rawRY); }
+    }
     // The common report carries uncalibrated 12-bit stick values. Mapping the
     // entire 0..4095 range to -1..1 halves usable travel because the mechanical
     // stick range is centered near 2048 and spans roughly 1024 counts per side.
@@ -471,10 +498,15 @@ static void JBInstallGameControllerListHook(void) {
     uint16_t rawLY = (uint16_t)(b[11] >> 4) | ((uint16_t)b[12] << 4);
     uint16_t rawRX = (uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8);
     uint16_t rawRY = (uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4);
-    float lx = fmaxf(-1.0f, fminf(1.0f, ((float)rawLX - 2048.0f) / 1024.0f));
-    float ly = fmaxf(-1.0f, fminf(1.0f, ((float)rawLY - 2048.0f) / 1024.0f));
-    float rx = fmaxf(-1.0f, fminf(1.0f, ((float)rawRX - 2048.0f) / 1024.0f));
-    float ry = fmaxf(-1.0f, fminf(1.0f, ((float)rawRY - 2048.0f) / 1024.0f));
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    float centerLX = [prefs objectForKey:@"JoyBridge.StickCenter.leftX"] ? [prefs floatForKey:@"JoyBridge.StickCenter.leftX"] : 2048.0f;
+    float centerLY = [prefs objectForKey:@"JoyBridge.StickCenter.leftY"] ? [prefs floatForKey:@"JoyBridge.StickCenter.leftY"] : 2048.0f;
+    float centerRX = [prefs objectForKey:@"JoyBridge.StickCenter.rightX"] ? [prefs floatForKey:@"JoyBridge.StickCenter.rightX"] : 2048.0f;
+    float centerRY = [prefs objectForKey:@"JoyBridge.StickCenter.rightY"] ? [prefs floatForKey:@"JoyBridge.StickCenter.rightY"] : 2048.0f;
+    float lx = fmaxf(-1.0f, fminf(1.0f, ((float)rawLX - centerLX) / 1024.0f));
+    float ly = fmaxf(-1.0f, fminf(1.0f, ((float)rawLY - centerLY) / 1024.0f));
+    float rx = fmaxf(-1.0f, fminf(1.0f, ((float)rawRX - centerRX) / 1024.0f));
+    float ry = fmaxf(-1.0f, fminf(1.0f, ((float)rawRY - centerRY) / 1024.0f));
     if (self.virtualController) {
         if (isPro || isLeft) {
             self.currentLeftX = lx; self.currentLeftY = ly;
@@ -492,6 +524,44 @@ static void JBInstallGameControllerListHook(void) {
     [self.pairingController.testerView setLeftX:self.currentLeftX y:self.currentLeftY rightX:self.currentRightX y:self.currentRightY];
     self.connectionStatus = [NSString stringWithFormat:@"INPUT ACTIVE  •  %@ connected  •  %@", self.playerAssignments.count > 1 ? @"Both Joy-Con halves" : (peripheral.name ?: @"Controller"), role];
     [self refreshPairingUI];
+}
+
+- (void)startStickCalibration {
+    if (self.calibratingSticks) return;
+    self.calibratingSticks = YES;
+    self.stickCalibrationSamples = [NSMutableDictionary dictionaryWithDictionary:@{
+        @"leftX":[NSMutableArray array], @"leftY":[NSMutableArray array],
+        @"rightX":[NSMutableArray array], @"rightY":[NSMutableArray array]
+    }];
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Calibrating sticks" message:@"Keep both sticks completely centered and untouched for 2 seconds. Connect both Joy-Con halves first to calibrate both sticks." preferredStyle:UIAlertControllerStyleAlert];
+    [progress addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        self.calibratingSticks = NO;
+        self.stickCalibrationSamples = [NSMutableDictionary dictionary];
+    }]];
+    [self.pairingController presentViewController:progress animated:YES completion:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!self.calibratingSticks) return;
+        self.calibratingSticks = NO;
+        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+        NSArray *keys = @[@"leftX", @"leftY", @"rightX", @"rightY"];
+        NSUInteger saved = 0;
+        for (NSString *key in keys) {
+            NSArray<NSNumber *> *values = self.stickCalibrationSamples[key];
+            if (values.count < 5) continue;
+            double total = 0;
+            for (NSNumber *value in values) total += value.doubleValue;
+            double center = total / values.count;
+            [prefs setFloat:(float)center forKey:[@"JoyBridge.StickCenter." stringByAppendingString:key]];
+            saved++;
+        }
+        self.stickCalibrationSamples = [NSMutableDictionary dictionary];
+        [progress dismissViewControllerAnimated:YES completion:^{
+            NSString *message = saved == 4 ? @"Both sticks calibrated and saved." : (saved ? @"Calibration saved for the connected stick axes. Connect the other Joy-Con half and calibrate again for the remaining stick." : @"No stick reports were received. Connect a controller and try again.");
+            UIAlertController *result = [UIAlertController alertControllerWithTitle:@"Calibration complete" message:message preferredStyle:UIAlertControllerStyleAlert];
+            [result addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self.pairingController presentViewController:result animated:YES completion:nil];
+        }];
+    });
 }
 
 - (void)removeVirtualController {
