@@ -3,6 +3,7 @@
 #import <CoreBluetooth/CoreBluetooth.h>
 #import <GameController/GameController.h>
 #import <os/log.h>
+#import <objc/runtime.h>
 
 @class JBGuestController;
 
