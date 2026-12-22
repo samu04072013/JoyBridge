@@ -160,12 +160,31 @@ static void JBInstallGameControllerListHook(void) {
 }
 - (void)scanPressed { [self.bridge refreshScan]; }
 - (void)startPressed { [self.bridge startGame]; }
-- (void)showDevice:(CBPeripheral *)peripheral {
-    for (UIView *view in self.deviceStack.arrangedSubviews) {
-        if ([view.accessibilityIdentifier isEqualToString:peripheral.identifier.UUIDString]) return;
+- (void)showDevice:(CBPeripheral *)peripheral advertisedName:(NSString *)advertisedName manufacturer:(NSData *)manufacturer {
+    NSString *name = advertisedName.length ? advertisedName : (peripheral.name.length ? peripheral.name : nil);
+    if (!name.length && manufacturer.length >= 2) {
+        const uint8_t *bytes = manufacturer.bytes;
+        uint16_t companyID = (uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8);
+        if (companyID == 0x00D9) name = @"Voyetra Turtle Beach";
+        else name = [NSString stringWithFormat:@"Manufacturer 0x%04X", companyID];
     }
-    NSString *name = peripheral.name.length ? peripheral.name : @"Nintendo controller";
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    if (!name.length) name = @"Unknown Bluetooth device";
+
+    UIButton *button = nil;
+    for (UIView *view in self.deviceStack.arrangedSubviews) {
+        if ([view.accessibilityIdentifier isEqualToString:peripheral.identifier.UUIDString]) {
+            if ([view isKindOfClass:UIButton.class]) button = (UIButton *)view;
+            break;
+        }
+    }
+    if (!button) {
+        button = [UIButton buttonWithType:UIButtonTypeSystem];
+        button.accessibilityIdentifier = peripheral.identifier.UUIDString;
+        [button addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+            [self.bridge connectPeripheral:peripheral];
+        }] forControlEvents:UIControlEventTouchUpInside];
+        [self.deviceStack addArrangedSubview:button];
+    }
     [button setTitle:[NSString stringWithFormat:@"＋  %@", name] forState:UIControlStateNormal];
     [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
@@ -173,11 +192,6 @@ static void JBInstallGameControllerListHook(void) {
     button.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
     button.layer.cornerRadius = 10;
     button.contentEdgeInsets = UIEdgeInsetsMake(14, 14, 14, 14);
-    button.accessibilityIdentifier = peripheral.identifier.UUIDString;
-    [button addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
-        [self.bridge connectPeripheral:peripheral];
-    }] forControlEvents:UIControlEventTouchUpInside];
-    [self.deviceStack addArrangedSubview:button];
 }
 - (void)removeAllDevices {
     for (UIView *view in self.deviceStack.arrangedSubviews) {
@@ -402,7 +416,7 @@ static void JBInstallGameControllerListHook(void) {
         self.controllerRoles[p.identifier] = (joyCount % 2 == 0) ? @"left" : @"right";
     } else if (![self.controllerRoles[p.identifier] length]) self.controllerRoles[p.identifier] = @"unknown";
     os_log_with_type(self.logger, OS_LOG_TYPE_DEFAULT, "BLE peripheral %{public}@ RSSI=%{public}@ manufacturer=%{public}@", name, RSSI, manufacturer);
-    [self.pairingController showDevice:p];
+    [self.pairingController showDevice:p advertisedName:ad[CBAdvertisementDataLocalNameKey] manufacturer:manufacturer];
     if (!self.connectedPeripheral) {
         self.connectionStatus = [NSString stringWithFormat:@"Found %@. Tap a device to inspect/connect.", name];
         [self refreshPairingUI];
