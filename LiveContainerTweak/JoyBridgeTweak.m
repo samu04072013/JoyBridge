@@ -81,70 +81,7 @@ static void JBInstallGameControllerListHook(void) {
 - (void)startGame;
 - (void)refreshPairingUI;
 - (void)installVirtualController;
-- (void)updateVirtualControllerFromReport:(NSData *)data peripheral:(CBPeripheral *)peripheral {
-    if (data.length < 16) return;
-    const uint8_t *b = data.bytes;
-
-    // joy2con's Linux driver does not assign the common-report button bytes
-    // to a presumed physical side. It ORs the latest state from both halves:
-    // right buttons = b4, shared buttons = b5, left buttons = b6.
-    // Joy-Con halves can both report shared/system buttons, so role-gating
-    // Minus/Plus/Home/D-pad caused valid presses to be discarded.
-    uint8_t b0 = 0, b1 = 0, b2 = 0;
-    for (NSData *report in self.latestInputReports.allValues) {
-        if (report.length < 16) continue;
-        const uint8_t *bytes = report.bytes;
-        b0 |= bytes[4];
-        b1 |= bytes[5];
-        b2 |= bytes[6];
-    }
-
-    NSString *role = self.controllerRoles[peripheral.identifier] ?: @"unknown";
-    BOOL isPro = [role isEqualToString:@"pro"];
-    BOOL isLeft = [role isEqualToString:@"left"];
-    BOOL isRight = [role isEqualToString:@"right"];
-    if (!self.virtualController) [self installVirtualController];
-
-    NSArray *sources = @[
-        @[@"ZR",@(b0 & 0x80)],@[@"R",@(b0 & 0x40)],@[@"A",@(b0 & 0x08)],@[@"B",@(b0 & 0x04)],@[@"X",@(b0 & 0x02)],@[@"Y",@(b0 & 0x01)],
-        @[@"Minus",@(b1 & 0x01)],@[@"Plus",@(b1 & 0x02)],@[@"Home",@(b1 & 0x10)],@[@"Capture",@(b1 & 0x20)],
-        @[@"ZL",@(b2 & 0x80)],@[@"L",@(b2 & 0x40)],@[@"Left",@(b2 & 0x08)],@[@"Right",@(b2 & 0x04)],@[@"Up",@(b2 & 0x02)],@[@"Down",@(b2 & 0x01)]
-    ];
-
-    // Feed every decoded button from the OR-combined snapshot. This mirrors
-    // joy2con's Inputs.right/shared/left aggregation and avoids one half's
-    // idle report releasing a button held on the other half.
-    for (NSArray *entry in sources) {
-        NSString *source = entry[0];
-        BOOL pressed = [entry[1] boolValue];
-        [self setMappedButton:source pressed:pressed];
-    }
-
-    // Preserve the already-working calibrated-range stick normalization.
-    uint16_t rawLX = (uint16_t)b[10] | ((uint16_t)(b[11] & 0x0F) << 8);
-    uint16_t rawLY = (uint16_t)(b[11] >> 4) | ((uint16_t)b[12] << 4);
-    uint16_t rawRX = (uint16_t)b[13] | ((uint16_t)(b[14] & 0x0F) << 8);
-    uint16_t rawRY = (uint16_t)(b[14] >> 4) | ((uint16_t)b[15] << 4);
-    float lx = fmaxf(-1.0f, fminf(1.0f, ((float)rawLX - 2048.0f) / 1024.0f));
-    float ly = fmaxf(-1.0f, fminf(1.0f, ((float)rawLY - 2048.0f) / 1024.0f));
-    float rx = fmaxf(-1.0f, fminf(1.0f, ((float)rawRX - 2048.0f) / 1024.0f));
-    float ry = fmaxf(-1.0f, fminf(1.0f, ((float)rawRY - 2048.0f) / 1024.0f));
-    if (self.virtualController) {
-        if (isPro || isLeft) {
-            self.currentLeftX = lx; self.currentLeftY = ly;
-            [self.virtualGamepad.leftThumbstick setValueForXAxis:lx yAxis:ly];
-        }
-        if (isPro || isRight) {
-            self.currentRightX = rx; self.currentRightY = ry;
-            [self.virtualGamepad.rightThumbstick setValueForXAxis:rx yAxis:ry];
-        }
-    }
-    if (isPro || isLeft) { self.currentLeftX = lx; self.currentLeftY = ly; }
-    if (isPro || isRight) { self.currentRightX = rx; self.currentRightY = ry; }
-    [self.pairingController.testerView setLeftX:self.currentLeftX y:self.currentLeftY rightX:self.currentRightX y:self.currentRightY];
-    self.connectionStatus = [NSString stringWithFormat:@"INPUT ACTIVE  •  %@ connected  •  %@", self.playerAssignments.count > 1 ? @"Both Joy-Con halves" : (peripheral.name ?: @"Controller"), role];
-    [self refreshPairingUI];
-}
+- (void)updateVirtualControllerFromReport:(NSData *)data peripheral:(CBPeripheral *)peripheral;
 - (void)removeVirtualController;
 - (void)setMappedButton:(NSString *)source pressed:(BOOL)pressed;
 - (NSString *)mappingForSource:(NSString *)source;
@@ -505,7 +442,13 @@ static void JBInstallGameControllerListHook(void) {
     const uint8_t *b = data.bytes;
     // Switch 2 common input report 0x05: buttons are four bytes at offset 4;
     // axes are packed 12-bit values beginning at offset 10.
-    uint8_t b0=b[4], b1=b[5], b2=b[6];
+    // joy2con combines the latest input snapshot from both halves.
+    uint8_t b0=0, b1=0, b2=0;
+    for (NSData *report in self.latestInputReports.allValues) {
+        if (report.length < 16) continue;
+        const uint8_t *bytes = report.bytes;
+        b0 |= bytes[4]; b1 |= bytes[5]; b2 |= bytes[6];
+    }
     NSString *role = self.controllerRoles[peripheral.identifier] ?: @"unknown";
     BOOL isPro = [role isEqualToString:@"pro"];
     BOOL isLeft = [role isEqualToString:@"left"];
@@ -517,10 +460,9 @@ static void JBInstallGameControllerListHook(void) {
         @[@"ZL",@(b2 & 0x80)],@[@"L",@(b2 & 0x40)],@[@"Left",@(b2 & 0x08)],@[@"Right",@(b2 & 0x04)],@[@"Up",@(b2 & 0x02)],@[@"Down",@(b2 & 0x01)]
     ];
     for (NSArray *entry in sources) {
-        NSString *source=entry[0]; BOOL pressed=[entry[1] boolValue];
-        BOOL belongsToLeft = [@[@"ZL",@"L",@"Minus",@"Left",@"Right",@"Up",@"Down"] containsObject:source];
-        BOOL belongsToRight = [@[@"ZR",@"R",@"A",@"B",@"X",@"Y",@"Plus",@"Home",@"Capture"] containsObject:source];
-        if (isPro || (isLeft && belongsToLeft) || (isRight && belongsToRight) || (!isLeft && !isRight && !isPro)) [self setMappedButton:source pressed:pressed];
+        NSString *source=entry[0];
+        BOOL pressed=[entry[1] boolValue];
+        [self setMappedButton:source pressed:pressed];
     }
     // The common report carries uncalibrated 12-bit stick values. Mapping the
     // entire 0..4095 range to -1..1 halves usable travel because the mechanical
