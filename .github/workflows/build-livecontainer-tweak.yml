@@ -1,4 +1,5 @@
 name: Build LiveContainer JoyBridge tweak
+# Build on each source update to validate the exact branch head.
 
 on:
   push:
